@@ -1,0 +1,37 @@
+# Music
+
+A touch-friendly Navidrome web client built with Vite, React, TypeScript, and Bun.
+
+## Run locally
+
+```sh
+bun install
+bun run dev --host 0.0.0.0
+```
+
+Open the printed LAN address from another device. When using a same-network HTTP
+Navidrome server, load Music over HTTP as well; browsers block HTTP media and API
+requests from an HTTPS page.
+
+Navidrome must allow browser requests from the address hosting Music. Server
+profiles and their credentials are stored in the browser's local storage, so use
+this prototype only on a trusted device and network.
+
+## Checks
+
+```sh
+bun run lint
+bun run test
+bun run build
+```
+
+## Included
+
+- Multiple saved Navidrome server profiles with connection testing
+- Recently played and newest album rows
+- Artist and paginated album libraries
+- Search across artists, albums, and songs
+- Album and artist detail views
+- In-memory playback queue, scrobbling, seeking, and skip controls
+- Persistent mini-player and full-screen Now Playing view
+- Compact landscape styling for a 960x480 Android display

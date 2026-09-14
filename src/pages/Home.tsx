@@ -1,0 +1,82 @@
+import { useQuery } from '@tanstack/react-query'
+import { ArrowRight, RefreshCw } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { AlbumCard, ArtistCard } from '../components/Media'
+import { useServers } from '../context/ServerContext'
+import { subsonic } from '../lib/subsonic'
+import type { Artist } from '../types'
+
+function spreadArtists(artists: Artist[], count: number) {
+  if (artists.length <= count) return artists
+  const step = artists.length / count
+  return Array.from({ length: count }, (_, index) => artists[Math.floor(index * step)])
+}
+
+export function HomePage() {
+  const { activeServer } = useServers()
+  const server = activeServer!
+  const artists = useQuery({
+    queryKey: ['artists', server.id],
+    queryFn: () => subsonic.artists(server),
+  })
+  const recent = useQuery({
+    queryKey: ['albums', server.id, 'recent'],
+    queryFn: () => subsonic.albums(server, 'recent', 16),
+  })
+  const newest = useQuery({
+    queryKey: ['albums', server.id, 'newest'],
+    queryFn: () => subsonic.albums(server, 'newest', 16),
+  })
+  const error = artists.error ?? recent.error ?? newest.error
+
+  return (
+    <div className="page home-page">
+      {error && <ErrorPanel error={error} retry={() => { void artists.refetch(); void recent.refetch(); void newest.refetch() }} />}
+
+      <MediaSection title="Recently played" to="/albums" loading={recent.isLoading}>
+        {recent.data?.map((album) => <AlbumCard album={album} key={album.id} />)}
+      </MediaSection>
+
+      <MediaSection title="Across your library" to="/artists" loading={artists.isLoading}>
+        {spreadArtists(artists.data ?? [], 16).map((artist) => <ArtistCard artist={artist} key={artist.id} />)}
+      </MediaSection>
+
+      <MediaSection title="New to the shelf" to="/albums" loading={newest.isLoading}>
+        {newest.data?.map((album) => <AlbumCard album={album} key={album.id} />)}
+      </MediaSection>
+    </div>
+  )
+}
+
+function MediaSection({
+  title,
+  to,
+  loading,
+  children,
+}: {
+  title: string
+  to: string
+  loading: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <section className="media-section">
+      <div className="section-heading">
+        <h2>{title}</h2>
+        <Link to={to}>See all <ArrowRight /></Link>
+      </div>
+      <div className="media-row">
+        {loading ? Array.from({ length: 7 }, (_, index) => <div className="media-card-skeleton" key={index} />) : children}
+      </div>
+    </section>
+  )
+}
+
+export function ErrorPanel({ error, retry }: { error: unknown; retry?: () => void }) {
+  return (
+    <div className="error-panel" role="alert">
+      <span>{error instanceof Error ? error.message : 'Something went wrong.'}</span>
+      {retry && <button type="button" onClick={retry}><RefreshCw /> Retry</button>}
+    </div>
+  )
+}
