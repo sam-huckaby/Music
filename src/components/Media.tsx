@@ -1,8 +1,11 @@
 /* oxlint-disable react/only-export-components */
 import { ListPlus, Play } from 'lucide-react'
+import { useState } from 'react'
+import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { Link } from 'react-router-dom'
-import { usePlayer } from '../context/PlayerContext'
+import { useQueuePlayer } from '../context/PlayerContext'
 import type { Album, Artist, Song } from '../types'
+import { ActionMenu } from './ActionMenu'
 import { Artwork } from './Artwork'
 
 export function AlbumCard({ album }: { album: Album }) {
@@ -34,14 +37,38 @@ export function SongList({
   label?: string
   getSubtitle?: (song: Song) => string
 }) {
-  const { playQueue, current, playing } = usePlayer()
+  const { playQueue, addToQueue, current, playing, queueFull } = useQueuePlayer()
+  const [listElement, setListElement] = useState<HTMLOListElement | null>(null)
+  const virtualized = songs.length > 80
+  const scrollMargin = listElement?.offsetTop ?? 0
+  const virtualizer = useWindowVirtualizer({
+    count: virtualized ? songs.length : 0,
+    estimateSize: () => 62,
+    overscan: 8,
+    scrollMargin,
+  })
+  const rows = virtualized
+    ? virtualizer.getVirtualItems().map((row) => ({ index: row.index, row }))
+    : songs.map((_, index) => ({ index, row: null }))
 
   return (
-    <ol className="song-list" aria-label={label}>
-      {songs.map((song, index) => {
+    <ol
+      ref={virtualized ? setListElement : undefined}
+      className={`song-list ${virtualized ? 'song-list--virtual' : ''}`}
+      style={virtualized ? { height: virtualizer.getTotalSize() } : undefined}
+      aria-label={label}
+    >
+      {rows.map(({ index, row }) => {
+        const song = songs[index]
         const active = current?.id === song.id
         return (
-          <li key={song.id} className={active ? 'is-playing' : ''}>
+          <li
+            key={song.id}
+            className={active ? 'is-playing' : ''}
+            data-index={row?.index}
+            ref={row ? virtualizer.measureElement : undefined}
+            style={row ? { transform: `translateY(${row.start - scrollMargin}px)` } : undefined}
+          >
             <button className="song-main" type="button" onClick={() => playQueue(songs, index)}>
               <span className="song-number">
                 {active && playing ? <span className="playing-bars">|||</span> : (song.track ?? index + 1)}
@@ -52,14 +79,18 @@ export function SongList({
               </span>
             </button>
             <span className="song-duration">{formatTime(song.duration ?? 0)}</span>
-            <button
-              className="icon-button song-play"
-              type="button"
-              aria-label={`Play ${song.title}`}
-              onClick={() => playQueue(songs, index)}
-            >
-              <Play fill="currentColor" />
-            </button>
+            <ActionMenu
+              label={`More options for ${song.title}`}
+              items={[
+                { label: 'Play', icon: <Play fill="currentColor" />, onSelect: () => playQueue(songs, index) },
+                {
+                  label: queueFull ? 'Queue full (200)' : 'Add to queue',
+                  icon: <ListPlus />,
+                  disabled: queueFull,
+                  onSelect: () => addToQueue(song),
+                },
+              ]}
+            />
           </li>
         )
       })}

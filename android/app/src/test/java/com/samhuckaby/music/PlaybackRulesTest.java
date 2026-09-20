@@ -1,0 +1,17 @@
+package com.samhuckaby.music;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class PlaybackRulesTest {
+    @Test public void computesScrobbleThreshold(){assertEquals(90000,PlaybackRules.scrobbleThresholdMs(180000));assertEquals(240000,PlaybackRules.scrobbleThresholdMs(900000));assertEquals(240000,PlaybackRules.scrobbleThresholdMs(0));}
+    @Test public void clampsSeekWithoutMediaPlayer(){assertEquals(0,PlaybackRules.clampSeek(-1,1000));assertEquals(500,PlaybackRules.clampSeek(500,1000));assertEquals(1000,PlaybackRules.clampSeek(1500,1000));}
+    @Test public void detectsKnownWindowsMediaFormats(){assertTrue(PlaybackRules.knownIncompatible("WMA","audio/x-ms-wma"));assertTrue(PlaybackRules.knownIncompatible(".asf","application/octet-stream"));assertTrue(PlaybackRules.knownIncompatible("bin","audio/x-ms-asf; charset=binary"));assertFalse(PlaybackRules.knownIncompatible("flac","audio/flac"));assertFalse(PlaybackRules.knownIncompatible(null,null));}
+    @Test public void detectsTheTargetEchoOnly(){assertEquals(PlaybackRules.Profile.ECHO_SHOW_5,PlaybackRules.profile("Amzn","Echo Show 5","checkers",30));assertEquals(PlaybackRules.Profile.GENERIC,PlaybackRules.profile("Amazon","Echo Show 5","checkers",30));assertEquals(PlaybackRules.Profile.GENERIC,PlaybackRules.profile("Amzn","Echo Show 5","checkers",31));}
+    @Test public void detectsTheTargetPortalOnly(){assertEquals(PlaybackRules.Profile.META_PORTAL,PlaybackRules.profile("Facebook","Portal","aloha",28));assertEquals(PlaybackRules.Profile.GENERIC,PlaybackRules.profile("Facebook","Portal","aloha",29));assertEquals(PlaybackRules.Profile.GENERIC,PlaybackRules.profile("Meta","Portal","aloha",28));}
+    @Test public void echoAlwaysUsesBoundedStreamingMp3(){PlaybackRules.Attempts attempts=new PlaybackRules.Attempts(PlaybackRules.Profile.ECHO_SHOW_5);assertEquals(PlaybackRules.Attempt.MP3_192_STREAM,attempts.current());assertTrue(attempts.retryAfterFailure());assertEquals(PlaybackRules.Attempt.MP3_128_STREAM,attempts.current());assertFalse(attempts.retryAfterFailure());}
+    @Test public void portalAlwaysUsesBoundedStreamingMp3(){PlaybackRules.Attempts attempts=new PlaybackRules.Attempts(PlaybackRules.Profile.META_PORTAL);assertEquals(PlaybackRules.Attempt.MP3_192_STREAM,attempts.current());assertTrue(attempts.retryAfterFailure());assertEquals(PlaybackRules.Attempt.MP3_128_STREAM,attempts.current());assertFalse(attempts.retryAfterFailure());}
+    @Test public void genericDevicesTryOriginalThenStreamingMp3(){PlaybackRules.Attempts attempts=new PlaybackRules.Attempts(PlaybackRules.Profile.GENERIC);assertEquals(PlaybackRules.Attempt.ORIGINAL_STREAM,attempts.current());assertTrue(attempts.retryAfterFailure());assertEquals(PlaybackRules.Attempt.MP3_192_STREAM,attempts.current());assertTrue(attempts.retryAfterFailure());assertEquals(PlaybackRules.Attempt.MP3_128_STREAM,attempts.current());assertFalse(attempts.retryAfterFailure());}
+    @Test public void retryBackoffIsBounded(){assertEquals(1000,PlaybackRules.retryDelayMs(1));assertEquals(2000,PlaybackRules.retryDelayMs(2));assertEquals(5000,PlaybackRules.retryDelayMs(3));assertEquals(10000,PlaybackRules.retryDelayMs(4));assertEquals(10000,PlaybackRules.retryDelayMs(20));}
+    @Test public void prefetchHasStrictMemoryLimit(){assertTrue(PlaybackRules.prefetchSizeAllowed(-1));assertTrue(PlaybackRules.prefetchSizeAllowed(0));assertTrue(PlaybackRules.prefetchSizeAllowed(MemoryPrefetch.MAX_BYTES));assertFalse(PlaybackRules.prefetchSizeAllowed((long)MemoryPrefetch.MAX_BYTES+1));}
+}

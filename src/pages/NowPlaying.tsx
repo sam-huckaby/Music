@@ -1,27 +1,48 @@
 import { useQuery } from '@tanstack/react-query'
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { ChevronLeft, ListMusic, LoaderCircle, Pause, Play, SkipBack, SkipForward } from 'lucide-react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { ChevronLeft, ChevronRight, ListMusic, LoaderCircle, Pause, Play, SkipBack, SkipForward } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Artwork } from '../components/Artwork'
 import { formatTime } from '../components/Media'
+import { QueuePanel } from '../components/QueuePanel'
 import { usePlayer } from '../context/PlayerContext'
 import { useServers } from '../context/ServerContext'
 import { formatReleaseDate } from '../lib/format'
 import { isDownwardSwipe } from '../lib/gesture'
+import { useMediaQuery } from '../lib/media'
 import { subsonic } from '../lib/subsonic'
 
 export function NowPlayingPage() {
   const navigate = useNavigate()
   const swipeStart = useRef<{ x: number; y: number; pointerId: number } | null>(null)
+  const queueButtonRef = useRef<HTMLButtonElement>(null)
   const [dragOffset, setDragOffset] = useState(0)
   const [dragging, setDragging] = useState(false)
+  const [queueOpen, setQueueOpen] = useState(false)
+  const compactQueue = useMediaQuery('(max-width: 1100px)')
   const { activeServer } = useServers()
-  const { current, queue, queueIndex, playing, loading, currentTime, duration, error, toggle, next, previous, seek, playQueue } = usePlayer()
+  const { current, queue, queueIndex, playing, loading, currentTime, duration, error, toggle, next, previous, seek } = usePlayer()
   const album = useQuery({
     queryKey: ['album', activeServer!.id, current?.albumId],
-    queryFn: () => subsonic.album(activeServer!, current!.albumId!),
+    queryFn: ({ signal }) => subsonic.album(activeServer!, current!.albumId!, signal),
     enabled: Boolean(current?.albumId),
   })
+  const closeQueue = () => {
+    setQueueOpen(false)
+    requestAnimationFrame(() => queueButtonRef.current?.focus())
+  }
+
+  useEffect(() => {
+    if (!queueOpen) return
+    const closeForKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setQueueOpen(false)
+      requestAnimationFrame(() => queueButtonRef.current?.focus())
+    }
+    document.addEventListener('keydown', closeForKey)
+    return () => document.removeEventListener('keydown', closeForKey)
+  }, [queueOpen])
+
   if (!current) return <div className="page empty-state"><ListMusic /><h1>Nothing playing yet</h1><p>Pick a song from an album or search result.</p><Link className="button" to="/">Browse music</Link></div>
 
   const releaseDate = formatReleaseDate(album.data?.releaseDate, album.data?.year ?? current.year)
@@ -79,7 +100,18 @@ export function NowPlayingPage() {
         <div className="transport"><button className="icon-button" type="button" onClick={previous} disabled={queueIndex === 0 && currentTime < 5} aria-label="Previous track"><SkipBack fill="currentColor" /></button><button className="player-button player-button--large" type="button" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>{loading ? <LoaderCircle className="spin" /> : playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}</button><button className="icon-button" type="button" onClick={next} disabled={queueIndex >= queue.length - 1} aria-label="Next track"><SkipForward fill="currentColor" /></button></div>
         {error && <p className="player-error">{error}</p>}
       </section>
-      <aside className="queue-panel"><div><p className="eyebrow">Up next</p><span>{queue.length} tracks</span></div><ol>{queue.map((song, index) => <li className={index === queueIndex ? 'active' : ''} key={`${song.id}-${index}`}><button type="button" onClick={() => playQueue(queue, index)}><span>{index + 1}</span><span><strong>{song.title}</strong><small>{song.artist}</small></span></button></li>)}</ol></aside>
+      <button
+        ref={queueButtonRef}
+        className="queue-open icon-button"
+        type="button"
+        aria-label="Open queue"
+        aria-expanded={queueOpen}
+        onClick={() => setQueueOpen(true)}
+      >
+        <ChevronRight />
+      </button>
+      {queueOpen && <button className="queue-backdrop" type="button" onClick={closeQueue} aria-label="Close queue" />}
+      {(!compactQueue || queueOpen) && <QueuePanel open={queueOpen} onClose={closeQueue} />}
     </div>
   )
 }

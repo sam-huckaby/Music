@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.samhuckaby.music.PlaybackRulesTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-09-17T11:56:59" hostname="Sams-MacBook-Pro.local" time="0.003">
+  <properties/>
+  <testcase name="echoAlwaysUsesBoundedStreamingMp3" classname="com.samhuckaby.music.PlaybackRulesTest" time="0.001"/>
+  <testcase name="detectsTheTargetEchoOnly" classname="com.samhuckaby.music.PlaybackRulesTest" time="0.0"/>
+  <testcase name="computesScrobbleThreshold" classname="com.samhuckaby.music.PlaybackRulesTest" time="0.0"/>
+  <testcase name="genericDevicesTryOriginalThenStreamingMp3" classname="com.samhuckaby.music.PlaybackRulesTest" time="0.0"/>
+  <testcase name="detectsTheTargetPortalOnly" classname="com.samhuckaby.music.PlaybackRulesTest" time="0.0"/>
+  <testcase name="portalAlwaysUsesBoundedStreamingMp3" classname="com.samhuckaby.music.PlaybackRulesTest" time="0.0"/>
+  <testcase name="clampsSeekWithoutMediaPlayer" classname="com.samhuckaby.music.PlaybackRulesTest" time="0.0"/>
+  <testcase name="detectsKnownWindowsMediaFormats" classname="com.samhuckaby.music.PlaybackRulesTest" time="0.0"/>
+  <testcase name="prefetchHasStrictMemoryLimit" classname="com.samhuckaby.music.PlaybackRulesTest" time="0.0"/>
+  <testcase name="retryBackoffIsBounded" classname="com.samhuckaby.music.PlaybackRulesTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

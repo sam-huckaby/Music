@@ -12,8 +12,9 @@ export function SearchPage() {
   const deferredQuery = useDeferredValue(query.trim())
   const results = useQuery({
     queryKey: ['search', activeServer!.id, deferredQuery],
-    queryFn: () => subsonic.search(activeServer!, deferredQuery, 30),
+    queryFn: ({ signal }) => subsonic.search(activeServer!, deferredQuery, 30, signal),
     enabled: deferredQuery.length >= 2,
+    gcTime: 30_000,
   })
   const total = results.data
     ? results.data.artist.length + results.data.album.length + results.data.song.length

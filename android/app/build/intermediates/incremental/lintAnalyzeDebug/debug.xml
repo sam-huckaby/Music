@@ -1,0 +1,33 @@
+<variant
+    name="debug"
+    package="com.samhuckaby.music"
+    minSdkVersion="28"
+    targetSdkVersion="35"
+    debuggable="true"
+    mergedManifest="build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml"
+    proguardFiles="build/intermediates/default_proguard_files/global/proguard-android.txt-8.7.3"
+    partialResultsDir="build/intermediates/lint_partial_results/debug/lintAnalyzeDebug/out"
+    desugaredMethodsFiles="/Users/samhuckaby/.gradle/caches/8.11.1/transforms/e7dfd56a77a9be4175124c74ceb0d36f/transformed/desugar_jdk_libs_configuration-2.1.5-desugar-lint.txt:/Users/samhuckaby/.gradle/caches/8.11.1/transforms/f6a8b3dbf326a468c9143c5cdccd98f2/transformed/D8BackportedDesugaredMethods.txt">
+  <buildFeatures
+      coreLibraryDesugaring="true"
+      namespacing="REQUIRED"/>
+  <sourceProviders>
+    <sourceProvider
+        manifests="src/main/AndroidManifest.xml"
+        javaDirectories="src/main/java:src/debug/java:src/main/kotlin:src/debug/kotlin"
+        resDirectories="src/main/res:src/debug/res"
+        assetsDirectories="src/main/assets:src/debug/assets"/>
+  </sourceProviders>
+  <testSourceProviders>
+  </testSourceProviders>
+  <testFixturesSourceProviders>
+  </testFixturesSourceProviders>
+  <artifact
+      classOutputs="build/intermediates/javac/debug/compileDebugJavaWithJavac/classes:build/intermediates/compile_and_runtime_not_namespaced_r_class_jar/debug/processDebugResources/R.jar"
+      type="MAIN"
+      applicationId="com.samhuckaby.music"
+      generatedSourceFolders="build/generated/ap_generated_sources/debug/out"
+      generatedResourceFolders="build/generated/res/resValues/debug"
+      desugaredMethodsFiles="/Users/samhuckaby/.gradle/caches/8.11.1/transforms/e7dfd56a77a9be4175124c74ceb0d36f/transformed/desugar_jdk_libs_configuration-2.1.5-desugar-lint.txt:/Users/samhuckaby/.gradle/caches/8.11.1/transforms/f6a8b3dbf326a468c9143c5cdccd98f2/transformed/D8BackportedDesugaredMethods.txt">
+  </artifact>
+</variant>

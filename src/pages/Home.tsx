@@ -17,15 +17,15 @@ export function HomePage() {
   const server = activeServer!
   const artists = useQuery({
     queryKey: ['artists', server.id],
-    queryFn: () => subsonic.artists(server),
+    queryFn: ({ signal }) => subsonic.artists(server, signal),
   })
   const recent = useQuery({
     queryKey: ['albums', server.id, 'recent'],
-    queryFn: () => subsonic.albums(server, 'recent', 16),
+    queryFn: ({ signal }) => subsonic.albums(server, 'recent', 16, 0, signal),
   })
   const newest = useQuery({
     queryKey: ['albums', server.id, 'newest'],
-    queryFn: () => subsonic.albums(server, 'newest', 16),
+    queryFn: ({ signal }) => subsonic.albums(server, 'newest', 16, 0, signal),
   })
   const error = artists.error ?? recent.error ?? newest.error
 

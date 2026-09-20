@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.samhuckaby.music.SubsonicTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-09-17T11:56:59" hostname="Sams-MacBook-Pro.local" time="0.007">
+  <properties/>
+  <testcase name="originalStreamDoesNotRequestTranscoding" classname="com.samhuckaby.music.SubsonicTest" time="0.002"/>
+  <testcase name="streamingMp3HonorsLowerServerLimit" classname="com.samhuckaby.music.SubsonicTest" time="0.001"/>
+  <testcase name="streamingMp3HasBoundedBitrateWithoutEstimatedLength" classname="com.samhuckaby.music.SubsonicTest" time="0.0"/>
+  <testcase name="buildsTokenAuthUrlAndNormalizesRest" classname="com.samhuckaby.music.SubsonicTest" time="0.001"/>
+  <testcase name="preservesPlaybackMetadata" classname="com.samhuckaby.music.SubsonicTest" time="0.001"/>
+  <testcase name="artworkIdentityIsStableAndContainsNoPassword" classname="com.samhuckaby.music.SubsonicTest" time="0.001"/>
+  <testcase name="parsesSingletonArtistIndexAndSongCredits" classname="com.samhuckaby.music.SubsonicTest" time="0.001"/>
+  <testcase name="saltsProduceExpectedMd5" classname="com.samhuckaby.music.SubsonicTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

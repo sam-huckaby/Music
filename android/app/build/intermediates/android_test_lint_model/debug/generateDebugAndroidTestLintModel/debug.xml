@@ -1,0 +1,31 @@
+<variant
+    name="debug"
+    package="com.samhuckaby.music"
+    minSdkVersion="28"
+    targetSdkVersion="35"
+    debuggable="true"
+    mergedManifest="build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml"
+    manifestMergeReport="build/outputs/logs/manifest-merger-debug-report.txt"
+    partialResultsDir="build/intermediates/android_test_lint_partial_results/debug/lintAnalyzeDebugAndroidTest/out">
+  <buildFeatures
+      coreLibraryDesugaring="true"
+      namespacing="REQUIRED"/>
+  <sourceProviders>
+  </sourceProviders>
+  <testSourceProviders>
+    <sourceProvider
+        manifests="src/androidTest/AndroidManifest.xml"
+        javaDirectories="src/androidTest/java:src/androidTestDebug/java:src/androidTest/kotlin:src/androidTestDebug/kotlin"
+        resDirectories="src/androidTest/res:src/androidTestDebug/res"
+        assetsDirectories="src/androidTest/assets:src/androidTestDebug/assets"
+        androidTest="true"/>
+  </testSourceProviders>
+  <testFixturesSourceProviders>
+  </testFixturesSourceProviders>
+  <artifact
+      type="INSTRUMENTATION_TEST"
+      applicationId="com.samhuckaby.music.test"
+      generatedResourceFolders="build/generated/res/resValues/androidTest/debug"
+      desugaredMethodsFiles="/Users/samhuckaby/.gradle/caches/8.11.1/transforms/e7dfd56a77a9be4175124c74ceb0d36f/transformed/desugar_jdk_libs_configuration-2.1.5-desugar-lint.txt:/Users/samhuckaby/.gradle/caches/8.11.1/transforms/f6a8b3dbf326a468c9143c5cdccd98f2/transformed/D8BackportedDesugaredMethods.txt">
+  </artifact>
+</variant>

@@ -11,8 +11,19 @@ import type {
 
 const API_VERSION = '1.16.1'
 const CLIENT_NAME = 'music'
-const ARTIST_SONG_PAGE_SIZE = 500
-const MAX_ARTIST_SONG_PAGES = 200
+export const ARTIST_SONG_PAGE_SIZE = 250
+
+export interface ArtistSongCursor {
+  query: string
+  offset: number
+  broad: boolean
+}
+
+export interface ArtistSongPage {
+  songs: Song[]
+  scanned: number
+  cursor: ArtistSongCursor
+}
 
 interface SubsonicResponse {
   status: 'ok' | 'failed'
@@ -52,11 +63,12 @@ export function buildSubsonicUrl(
   return `${normalizeServerUrl(server.url)}/rest/${method}.view?${query}`
 }
 
-async function request(server: ServerProfile, method: string, params = {}) {
+async function request(server: ServerProfile, method: string, params = {}, signal?: AbortSignal) {
   let response: Response
   try {
-    response = await fetch(buildSubsonicUrl(server, method, params))
-  } catch {
+    response = await fetch(buildSubsonicUrl(server, method, params), { signal })
+  } catch (reason) {
+    if (signal?.aborted) throw reason
     throw new Error('Could not reach this server. Check its address and CORS settings.')
   }
 
@@ -89,49 +101,39 @@ export function songArtistRoles(song: Song, artistId: string) {
   return Array.from(new Set(roles))
 }
 
-async function searchSongPages(server: ServerProfile, query: string, artistId: string) {
-  const matches: Song[] = []
-  let offset = 0
-  let previousPage = ''
-
-  for (let pageNumber = 0; pageNumber < MAX_ARTIST_SONG_PAGES; pageNumber += 1) {
-    const data = await request(server, 'search3', {
-      query,
-      artistCount: 0,
-      albumCount: 0,
-      songCount: ARTIST_SONG_PAGE_SIZE,
-      songOffset: offset,
-    })
-    const page = array((data.searchResult3 as { song?: Song[] } | undefined)?.song)
-    const fingerprint = page.map((song) => song.id).join('|')
-    if (fingerprint && fingerprint === previousPage) break
-    previousPage = fingerprint
-    matches.push(...page.filter((song) => songArtistRoles(song, artistId).length > 0))
-    if (page.length < ARTIST_SONG_PAGE_SIZE) break
-    offset += ARTIST_SONG_PAGE_SIZE
-  }
-
-  return matches
-}
-
 export const subsonic = {
   ping: (server: ServerProfile) => request(server, 'ping'),
 
-  async artists(server: ServerProfile): Promise<Artist[]> {
-    const data = await request(server, 'getArtists')
+  async artists(server: ServerProfile, signal?: AbortSignal): Promise<Artist[]> {
+    const data = await request(server, 'getArtists', {}, signal)
     const indexes = (data.artists as { index?: Array<{ artist?: Artist[] }> } | undefined)?.index ?? []
     return indexes.flatMap((index) => array(index.artist))
   },
 
-  async artist(server: ServerProfile, id: string): Promise<ArtistDetail> {
-    const data = await request(server, 'getArtist', { id })
+  async artist(server: ServerProfile, id: string, signal?: AbortSignal): Promise<ArtistDetail> {
+    const data = await request(server, 'getArtist', { id }, signal)
     return data.artist as ArtistDetail
   },
 
-  async artistSongs(server: ServerProfile, artist: Artist): Promise<Song[]> {
-    let songs = await searchSongPages(server, artist.name, artist.id)
-    if (!songs.length) songs = await searchSongPages(server, '', artist.id)
-    return Array.from(new Map(songs.map((song) => [song.id, song])).values())
+  async artistSongPage(
+    server: ServerProfile,
+    artistId: string,
+    cursor: ArtistSongCursor,
+    signal?: AbortSignal,
+  ): Promise<ArtistSongPage> {
+    const data = await request(server, 'search3', {
+      query: cursor.query,
+      artistCount: 0,
+      albumCount: 0,
+      songCount: ARTIST_SONG_PAGE_SIZE,
+      songOffset: cursor.offset,
+    }, signal)
+    const page = array((data.searchResult3 as { song?: Song[] } | undefined)?.song)
+    return {
+      songs: page.filter((song) => songArtistRoles(song, artistId).length > 0),
+      scanned: page.length,
+      cursor,
+    }
   },
 
   async albums(
@@ -139,23 +141,24 @@ export const subsonic = {
     type: 'recent' | 'newest' | 'alphabeticalByName',
     size = 20,
     offset = 0,
+    signal?: AbortSignal,
   ): Promise<Album[]> {
-    const data = await request(server, 'getAlbumList2', { type, size, offset })
+    const data = await request(server, 'getAlbumList2', { type, size, offset }, signal)
     return array((data.albumList2 as { album?: Album[] } | undefined)?.album)
   },
 
-  async album(server: ServerProfile, id: string): Promise<AlbumDetail> {
-    const data = await request(server, 'getAlbum', { id })
+  async album(server: ServerProfile, id: string, signal?: AbortSignal): Promise<AlbumDetail> {
+    const data = await request(server, 'getAlbum', { id }, signal)
     return data.album as AlbumDetail
   },
 
-  async search(server: ServerProfile, query: string, count = 20): Promise<SearchResults> {
+  async search(server: ServerProfile, query: string, count = 20, signal?: AbortSignal): Promise<SearchResults> {
     const data = await request(server, 'search3', {
       query,
       artistCount: count,
       albumCount: count,
       songCount: count,
-    })
+    }, signal)
     const result = data.searchResult3 as
       | { artist?: Artist[]; album?: Album[]; song?: Song[] }
       | undefined

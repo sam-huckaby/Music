@@ -4,12 +4,16 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useMemo,
+  useReducer,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
 } from 'react'
 import { streamUrl, subsonic } from '../lib/subsonic'
 import { resolveDuration } from '../lib/playback'
+import { emptyQueue, MAX_UPCOMING_TRACKS, queueReducer, type QueueAction } from '../lib/queue'
 import type { Song } from '../types'
 import { useServers } from './ServerContext'
 
@@ -23,21 +27,33 @@ interface PlayerContextValue {
   duration: number
   error: string | null
   playQueue: (songs: Song[], startIndex?: number) => void
+  addToQueue: (song: Song) => void
+  playQueueIndex: (index: number) => void
+  removeFromQueue: (index: number) => void
+  moveInQueue: (index: number, direction: -1 | 1) => void
   toggle: () => void
   next: () => void
   previous: () => void
   seek: (time: number) => void
 }
 
+interface QueuePlayerContextValue {
+  current: Song | null
+  queue: Song[]
+  queueIndex: number
+  playing: boolean
+  dispatch: Dispatch<QueueAction>
+}
+
 const PlayerContext = createContext<PlayerContextValue | null>(null)
+const QueuePlayerContext = createContext<QueuePlayerContextValue | null>(null)
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const { activeServer } = useServers()
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const scrobbledRef = useRef(false)
   const mp3FallbackRef = useRef(false)
-  const [queue, setQueue] = useState<Song[]>([])
-  const [queueIndex, setQueueIndex] = useState(-1)
+  const [{ songs: queue, index: queueIndex }, dispatchQueue] = useReducer(queueReducer, emptyQueue)
   const [playing, setPlaying] = useState(false)
   const [loading, setLoading] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -45,11 +61,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null)
   const current = queue[queueIndex] ?? null
 
-  const next = () => setQueueIndex((index) => (index + 1 < queue.length ? index + 1 : index))
+  const next = () => dispatchQueue({ type: 'next' })
   const previous = () => {
     const audio = audioRef.current
     if (audio && audio.currentTime > 5) audio.currentTime = 0
-    else setQueueIndex((index) => Math.max(0, index - 1))
+    else dispatchQueue({ type: 'previous' })
   }
 
   const onAudioTime = useEffectEvent((audio: HTMLAudioElement) => {
@@ -63,7 +79,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   })
 
   const onAudioEnded = useEffectEvent(() => {
-    setQueueIndex((index) => (index + 1 < queue.length ? index + 1 : index))
+    dispatchQueue({ type: 'next' })
   })
 
   const onAudioDuration = useEffectEvent((audio: HTMLAudioElement) => {
@@ -128,8 +144,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     audio.addEventListener('error', onError)
     audio.addEventListener('ended', onEnded)
     return () => {
+      audio.removeEventListener('timeupdate', onTime)
+      audio.removeEventListener('durationchange', onDuration)
+      audio.removeEventListener('playing', onPlaying)
+      audio.removeEventListener('pause', onPause)
+      audio.removeEventListener('waiting', onWaiting)
+      audio.removeEventListener('error', onError)
+      audio.removeEventListener('ended', onEnded)
       audio.pause()
       audio.removeAttribute('src')
+      audio.load()
     }
   }, []) // The audio element lives for the lifetime of the app.
 
@@ -159,9 +183,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const audio = audioRef.current
     audio?.pause()
-    if (audio) audio.removeAttribute('src')
-    setQueue([])
-    setQueueIndex(-1)
+    if (audio) {
+      audio.removeAttribute('src')
+      audio.load()
+    }
+    dispatchQueue({ type: 'clear' })
     setCurrentTime(0)
     setDuration(0)
     setError(null)
@@ -169,9 +195,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const playQueue = (songs: Song[], startIndex = 0) => {
     if (!songs.length) return
-    setQueue(songs)
-    setQueueIndex(Math.min(Math.max(startIndex, 0), songs.length - 1))
+    dispatchQueue({ type: 'replace', songs, index: startIndex })
   }
+
+  const addToQueue = (song: Song) => dispatchQueue({ type: 'append', song })
+  const playQueueIndex = (index: number) => dispatchQueue({ type: 'select', index })
+  const removeFromQueue = (index: number) => dispatchQueue({ type: 'remove', index })
+  const moveInQueue = (index: number, direction: -1 | 1) => dispatchQueue({ type: 'move', index, direction })
 
   const toggle = () => {
     const audio = audioRef.current
@@ -194,26 +224,40 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (audioRef.current) audioRef.current.currentTime = time
   }
 
+  const queuePlayerValue = useMemo(() => ({
+    current,
+    queue,
+    queueIndex,
+    playing,
+    dispatch: dispatchQueue,
+  }), [current, queue, queueIndex, playing])
+
   return (
-    <PlayerContext.Provider
-      value={{
-        current,
-        queue,
-        queueIndex,
-        playing,
-        loading,
-        currentTime,
-        duration,
-        error,
-        playQueue,
-        toggle,
-        next,
-        previous,
-        seek,
-      }}
-    >
-      {children}
-    </PlayerContext.Provider>
+    <QueuePlayerContext.Provider value={queuePlayerValue}>
+      <PlayerContext.Provider
+        value={{
+          current,
+          queue,
+          queueIndex,
+          playing,
+          loading,
+          currentTime,
+          duration,
+          error,
+          playQueue,
+          addToQueue,
+          playQueueIndex,
+          removeFromQueue,
+          moveInQueue,
+          toggle,
+          next,
+          previous,
+          seek,
+        }}
+      >
+        {children}
+      </PlayerContext.Provider>
+    </QueuePlayerContext.Provider>
   )
 }
 
@@ -221,4 +265,20 @@ export function usePlayer() {
   const context = useContext(PlayerContext)
   if (!context) throw new Error('usePlayer must be used inside PlayerProvider')
   return context
+}
+
+export function useQueuePlayer() {
+  const context = useContext(QueuePlayerContext)
+  if (!context) throw new Error('useQueuePlayer must be used inside PlayerProvider')
+  const { dispatch, ...state } = context
+  const queueFull = state.queue.length - state.queueIndex - 1 >= MAX_UPCOMING_TRACKS
+  return {
+    ...state,
+    queueFull,
+    playQueue: (songs: Song[], index = 0) => dispatch({ type: 'replace', songs, index }),
+    addToQueue: (song: Song) => dispatch({ type: 'append', song }),
+    playQueueIndex: (index: number) => dispatch({ type: 'select', index }),
+    removeFromQueue: (index: number) => dispatch({ type: 'remove', index }),
+    moveInQueue: (index: number, direction: -1 | 1) => dispatch({ type: 'move', index, direction }),
+  }
 }

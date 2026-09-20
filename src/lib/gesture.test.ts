@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isDownwardSwipe } from './gesture'
+import { isDownwardSwipe, isLeftSwipe } from './gesture'
 
 describe('isDownwardSwipe', () => {
   const start = { x: 100, y: 100 }
@@ -15,5 +15,19 @@ describe('isDownwardSwipe', () => {
   it('rejects horizontal and upward gestures', () => {
     expect(isDownwardSwipe(start, { x: 180, y: 170 })).toBe(false)
     expect(isDownwardSwipe(start, { x: 100, y: 20 })).toBe(false)
+  })
+})
+
+describe('isLeftSwipe', () => {
+  const start = { x: 150, y: 100 }
+
+  it('accepts a deliberate left swipe', () => {
+    expect(isLeftSwipe(start, { x: 70, y: 105 })).toBe(true)
+  })
+
+  it('rejects short, vertical, and rightward movements', () => {
+    expect(isLeftSwipe(start, { x: 90, y: 100 })).toBe(false)
+    expect(isLeftSwipe(start, { x: 70, y: 180 })).toBe(false)
+    expect(isLeftSwipe(start, { x: 230, y: 100 })).toBe(false)
   })
 })

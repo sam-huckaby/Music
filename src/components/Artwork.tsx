@@ -1,6 +1,8 @@
 import { Disc3 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { artworkUrl } from '../lib/subsonic'
+import { artworkRequestSize } from '../lib/artwork'
+import { usePreferences } from '../context/PreferencesContext'
 import { useServers } from '../context/ServerContext'
 
 interface ArtworkProps {
@@ -12,10 +14,12 @@ interface ArtworkProps {
 
 export function Artwork({ coverArt, alt, size = 320, round = false }: ArtworkProps) {
   const { activeServer } = useServers()
+  const { reducedArtwork } = usePreferences()
   const [failedSrc, setFailedSrc] = useState('')
+  const requestSize = artworkRequestSize(size, reducedArtwork)
   const src = useMemo(
-    () => (activeServer ? artworkUrl(activeServer, coverArt, size) : ''),
-    [activeServer, coverArt, size],
+    () => (activeServer ? artworkUrl(activeServer, coverArt, requestSize) : ''),
+    [activeServer, coverArt, requestSize],
   )
 
   if (!src || failedSrc === src) {
@@ -32,6 +36,7 @@ export function Artwork({ coverArt, alt, size = 320, round = false }: ArtworkPro
       src={src}
       alt={alt}
       loading="lazy"
+      decoding="async"
       onError={() => setFailedSrc(src)}
     />
   )

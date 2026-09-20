@@ -49,7 +49,7 @@ export function Layout() {
           <NavLink className="nav-button" to="/search" aria-label="Search">
             <Search /> <span>Search</span>
           </NavLink>
-          <NavLink className="icon-button" to="/settings/servers" aria-label="Server settings">
+          <NavLink className="icon-button" to="/settings" aria-label="Settings">
             <Settings />
           </NavLink>
         </nav>

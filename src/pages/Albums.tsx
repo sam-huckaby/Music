@@ -1,4 +1,6 @@
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { AlbumCard } from '../components/Media'
 import { useServers } from '../context/ServerContext'
 import { subsonic } from '../lib/subsonic'
@@ -8,13 +10,30 @@ const PAGE_SIZE = 40
 
 export function AlbumsPage() {
   const { activeServer } = useServers()
-  const albums = useInfiniteQuery({
-    queryKey: ['albums', activeServer!.id, 'alphabetical'],
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => subsonic.albums(activeServer!, 'alphabeticalByName', PAGE_SIZE, pageParam),
-    getNextPageParam: (lastPage, pages) => lastPage.length === PAGE_SIZE ? pages.length * PAGE_SIZE : undefined,
+  const queryClient = useQueryClient()
+  const serverId = activeServer!.id
+  const [pagination, setPagination] = useState({ serverId, page: 0 })
+  const page = pagination.serverId === serverId ? pagination.page : 0
+  const albums = useQuery({
+    queryKey: ['albums', serverId, 'alphabetical', page],
+    queryFn: ({ signal }) => subsonic.albums(activeServer!, 'alphabeticalByName', PAGE_SIZE + 1, page * PAGE_SIZE, signal),
+    placeholderData: keepPreviousData,
   })
-  const visible = albums.data?.pages.flat() ?? []
+  const pageData = albums.data ?? []
+  const visible = pageData.slice(0, PAGE_SIZE)
+  const hasNextPage = pageData.length > PAGE_SIZE
+
+  useEffect(() => {
+    queryClient.removeQueries({
+      predicate: (query) => query.queryKey[0] === 'albums'
+        && query.queryKey[1] === serverId
+        && query.queryKey[2] === 'alphabetical'
+        && typeof query.queryKey[3] === 'number'
+        && Math.abs(query.queryKey[3] - page) > 1,
+    })
+  }, [page, queryClient, serverId])
+
+  const changePage = (nextPage: number) => setPagination({ serverId, page: Math.max(0, nextPage) })
 
   return (
     <div className="page library-page">
@@ -22,7 +41,11 @@ export function AlbumsPage() {
       {albums.error && <ErrorPanel error={albums.error} retry={() => void albums.refetch()} />}
       <div className="media-grid">{visible.map((album) => <AlbumCard album={album} key={album.id} />)}</div>
       {albums.isLoading && <div className="loading-copy">Opening the album shelves...</div>}
-      {albums.hasNextPage && <button className="button load-more" type="button" onClick={() => void albums.fetchNextPage()} disabled={albums.isFetchingNextPage}>{albums.isFetchingNextPage ? 'Loading...' : 'Load more albums'}</button>}
+      <nav className="pagination" aria-label="Album pages">
+        <button className="button button--secondary" type="button" onClick={() => changePage(page - 1)} disabled={page === 0 || albums.isFetching}><ChevronLeft /> Previous</button>
+        <span>Page {page + 1}</span>
+        <button className="button button--secondary" type="button" onClick={() => changePage(page + 1)} disabled={!hasNextPage || albums.isFetching}>Next <ChevronRight /></button>
+      </nav>
     </div>
   )
 }

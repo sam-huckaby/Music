@@ -8,7 +8,7 @@ import { ArtistsPage } from './pages/Artists'
 import { HomePage } from './pages/Home'
 import { NowPlayingPage } from './pages/NowPlaying'
 import { SearchPage } from './pages/Search'
-import { ServersPage } from './pages/Servers'
+import { SettingsPage } from './pages/Settings'
 import { SetupPage } from './pages/Setup'
 
 function ProtectedLayout() {
@@ -28,7 +28,7 @@ export default function App() {
         <Route path="albums" element={<AlbumsPage />} />
         <Route path="albums/:albumId" element={<AlbumPage />} />
         <Route path="now-playing" element={<NowPlayingPage />} />
-        <Route path="settings/servers" element={<ServersPage />} />
+        <Route path="settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

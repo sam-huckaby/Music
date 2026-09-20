@@ -73,10 +73,23 @@ describe('Subsonic client', () => {
     await expect(subsonic.ping(server)).rejects.toThrow('Wrong username or password')
   })
 
+  it('forwards cancellation without replacing it with a connection error', async () => {
+    const controller = new AbortController()
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')))
+    }))
+
+    const request = subsonic.search(server, 'slow search', 30, controller.signal)
+    controller.abort()
+
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock.mock.calls[0][1]?.signal).toBe(controller.signal)
+  })
+
   it('pages artist songs and keeps only exact artist IDs', async () => {
     const firstPage = [
       { id: 'exact', title: 'Exact match', artistId: 'artist-1' },
-      ...Array.from({ length: 499 }, (_, index) => ({
+      ...Array.from({ length: 249 }, (_, index) => ({
         id: `other-${index}`,
         title: `Other ${index}`,
         artistId: 'artist-2',
@@ -103,14 +116,18 @@ describe('Subsonic client', () => {
         },
       })))
 
-    await expect(subsonic.artistSongs(server, { id: 'artist-1', name: 'Low' })).resolves.toEqual([
-      { id: 'exact', title: 'Exact match', artistId: 'artist-1' },
-      { id: 'featured', title: 'Featured match', artistId: 'artist-2', artists: [{ id: 'artist-1', name: 'Low' }] },
-    ])
+    await expect(subsonic.artistSongPage(server, 'artist-1', { query: 'Low', offset: 0, broad: false })).resolves.toMatchObject({
+      songs: [{ id: 'exact', title: 'Exact match', artistId: 'artist-1' }],
+      scanned: 250,
+    })
+    await expect(subsonic.artistSongPage(server, 'artist-1', { query: 'Low', offset: 250, broad: false })).resolves.toMatchObject({
+      songs: [{ id: 'featured', title: 'Featured match', artistId: 'artist-2', artists: [{ id: 'artist-1', name: 'Low' }] }],
+      scanned: 2,
+    })
 
     expect(fetchMock).toHaveBeenCalledTimes(2)
     const secondUrl = new URL(String(fetchMock.mock.calls[1][0]))
-    expect(secondUrl.searchParams.get('songOffset')).toBe('500')
+    expect(secondUrl.searchParams.get('songOffset')).toBe('250')
     expect(secondUrl.searchParams.get('artistCount')).toBe('0')
     expect(secondUrl.searchParams.get('albumCount')).toBe('0')
   })
@@ -134,7 +151,7 @@ describe('Subsonic client', () => {
     expect(songArtistRoles(song, 'artist-4')).toEqual(['Composer', 'Performer · Bass'])
   })
 
-  it('falls back to an all-song scan when name search hides contributor tracks', async () => {
+  it('only performs a broad credit scan when explicitly requested', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response(JSON.stringify({
         'subsonic-response': {
@@ -157,13 +174,16 @@ describe('Subsonic client', () => {
         },
       })))
 
-    await expect(subsonic.artistSongs(server, { id: 'artist-4', name: 'Writer' })).resolves.toEqual([
-      {
+    await expect(subsonic.artistSongPage(server, 'artist-4', { query: 'Writer', offset: 0, broad: false })).resolves.toMatchObject({ songs: [] })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await expect(subsonic.artistSongPage(server, 'artist-4', { query: '', offset: 0, broad: true })).resolves.toMatchObject({
+      songs: [{
         id: 'credited-song',
         title: 'Hidden Credit',
         contributors: [{ role: 'lyricist', artist: { id: 'artist-4', name: 'Writer' } }],
-      },
-    ])
+      }],
+    })
 
     expect(new URL(String(fetchMock.mock.calls[0][0])).searchParams.get('query')).toBe('Writer')
     expect(new URL(String(fetchMock.mock.calls[1][0])).searchParams.get('query')).toBe('')
