@@ -5,6 +5,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Artwork } from '../components/Artwork'
 import { formatTime } from '../components/Media'
 import { QueuePanel } from '../components/QueuePanel'
+import { Visualization } from '../components/Visualization'
 import { usePlayer } from '../context/PlayerContext'
 import { useServers } from '../context/ServerContext'
 import { formatReleaseDate } from '../lib/format'
@@ -19,6 +20,9 @@ export function NowPlayingPage() {
   const [dragOffset, setDragOffset] = useState(0)
   const [dragging, setDragging] = useState(false)
   const [queueOpen, setQueueOpen] = useState(false)
+  const [visualizationOpen, setVisualizationOpen] = useState(false)
+  const visualizationButtonRef = useRef<HTMLButtonElement>(null)
+  const suppressVisualizationClick = useRef(false)
   const compactQueue = useMediaQuery('(max-width: 1100px)')
   const { activeServer } = useServers()
   const { current, queue, queueIndex, playing, loading, currentTime, duration, error, toggle, next, previous, seek } = usePlayer()
@@ -49,7 +53,7 @@ export function NowPlayingPage() {
 
   const startSwipe = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'mouse') return
-    if ((event.target as HTMLElement).closest('button')) return
+    if ((event.target as HTMLElement).closest('.now-back')) return
     swipeStart.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId }
     event.currentTarget.setPointerCapture(event.pointerId)
     setDragOffset(0)
@@ -76,7 +80,23 @@ export function NowPlayingPage() {
     }
     const dismiss = isDownwardSwipe(start, { x: event.clientX, y: event.clientY })
     resetSwipe()
-    if (dismiss) navigate(-1)
+    if (dismiss) {
+      suppressVisualizationClick.current = true
+      navigate(-1)
+    }
+  }
+
+  const openVisualization = () => {
+    if (suppressVisualizationClick.current) {
+      suppressVisualizationClick.current = false
+      return
+    }
+    setVisualizationOpen(true)
+  }
+
+  const closeVisualization = () => {
+    setVisualizationOpen(false)
+    requestAnimationFrame(() => visualizationButtonRef.current?.focus())
   }
 
   return (
@@ -90,7 +110,10 @@ export function NowPlayingPage() {
         onPointerCancel={resetSwipe}
       >
         <button className="now-back icon-button" type="button" onClick={() => navigate(-1)} aria-label="Back"><ChevronLeft /></button>
-        <div className="now-art"><div className="art-glow" aria-hidden="true" /><Artwork coverArt={current.coverArt ?? current.albumId} alt={`${current.album ?? current.title} cover`} size={700} /></div>
+        <button ref={visualizationButtonRef} className="now-art" type="button" onClick={openVisualization} aria-label={`Open fullscreen visualization for ${current.album ?? current.title}`}>
+          <span className="art-glow" aria-hidden="true" />
+          <Artwork coverArt={current.coverArt ?? current.albumId} alt="" size={700} />
+        </button>
       </div>
       <section className="now-controls">
         <p className="eyebrow">Now playing</p>
@@ -112,6 +135,7 @@ export function NowPlayingPage() {
       </button>
       {queueOpen && <button className="queue-backdrop" type="button" onClick={closeQueue} aria-label="Close queue" />}
       {(!compactQueue || queueOpen) && <QueuePanel open={queueOpen} onClose={closeQueue} />}
+      {visualizationOpen && <Visualization coverArt={current.coverArt ?? current.albumId} alt={`${current.album ?? current.title} cover`} onClose={closeVisualization} />}
     </div>
   )
 }

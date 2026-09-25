@@ -34,4 +34,5 @@ bun run build
 - Album and artist detail views
 - In-memory playback queue, scrobbling, seeking, and skip controls
 - Persistent mini-player and full-screen Now Playing view
+- Full-viewport Now Playing visualization with persisted album-cover and muted video modes
 - Compact landscape styling for a 960x480 Android display

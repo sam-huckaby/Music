@@ -8,53 +8,537 @@ import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.util.Log;
 
 final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
-    private static final String TAG="MusicPlayer";
-    interface Listener{void changed();void progress();void error(String message);}
-    private enum State{IDLE,PREPARING,PAUSED,PLAYING,RELEASED}
-    private final Context context;private final Subsonic api;private final QueueManager queue;private final AudioManager audio;private final Handler handler=new Handler(Looper.getMainLooper());private final Listener listener;private final PlaybackRules.Profile profile;private final MemoryPrefetch prefetch=new MemoryPrefetch();
-    private MediaPlayer media;private AudioFocusRequest focus;private Models.Server server;private Models.Song activeSong;private PlaybackRules.Attempts attempts;private MemoryPrefetch.Source activeSource,pendingSource;private State state=State.IDLE;private boolean submitted;private int generation,lastPosition,lastDuration,resumePosition,attemptStartPosition,retryRound;
+  private static final String TAG = "MusicPlayer";
 
-    MusicPlayer(Context context,Subsonic api,QueueManager queue,Listener listener){this.context=context;this.api=api;this.queue=queue;this.listener=listener;audio=(AudioManager)context.getSystemService(Context.AUDIO_SERVICE);profile=PlaybackRules.profile(Build.MANUFACTURER,Build.MODEL,Build.DEVICE,Build.VERSION.SDK_INT);}
-    void setServer(Models.Server value){if(server==null||value==null||!server.id.equals(value.id)){reset();queue.clear();}server=value;}
-    void playList(java.util.List<Models.Song> songs,int index){if(queue.replace(songs,index))load();}
-    void append(Models.Song song){boolean empty=queue.current()==null;if(queue.append(song)&&empty)load();else{refreshPrefetch();listener.changed();}}
-    void queueChanged(){refreshPrefetch();listener.changed();}
-    void select(int index){if(queue.select(index))load();}
-    void next(){if(queue.next())load();else{pauseSafely();listener.changed();}}
-    void previous(){if(canReadMedia()&&position()>5000){seek(0);listener.changed();return;}if(queue.previous())load();}
-    void toggle(){switch(state){case PLAYING->pauseSafely();case PAUSED->startSafely(generation,media);case IDLE->{if(queue.current()!=null)load();}default->{return;}}listener.changed();}
-    void seek(int millis){if(canReadMedia()&&media!=null)try{media.seekTo(PlaybackRules.clampSeek(millis,duration()));}catch(IllegalStateException e){fail(media,generation,"seek",0,0,e);}}
-    int position(){if(!canReadMedia()||media==null)return 0;try{return media.getCurrentPosition();}catch(IllegalStateException e){return 0;}}
-    int duration(){int fallbackDuration=queue.current()==null?0:queue.current().duration*1000;if(!canReadMedia()||media==null)return fallbackDuration;try{int value=media.getDuration();return value>0?value:fallbackDuration;}catch(IllegalStateException e){return fallbackDuration;}}
-    boolean playing(){return state==State.PLAYING;}boolean loading(){return state==State.PREPARING;}
+  interface Listener {
+    void changed();
 
-    private void load(){if(server==null||queue.current()==null||state==State.RELEASED)return;handler.removeCallbacksAndMessages(null);invalidateMedia();closePendingSource();abandonFocus();int expected=++generation;activeSong=queue.current();attempts=new PlaybackRules.Attempts(profile);pendingSource=prefetch.take(prefetchKey(activeSong,attempts.current()));submitted=false;lastPosition=0;lastDuration=0;resumePosition=0;retryRound=0;api.scrobble(server,activeSong.id,false);beginAttempt(expected);}
-    private void beginAttempt(int expected){if(expected!=generation||activeSong==null||attempts==null||state==State.RELEASED)return;lastPosition=0;lastDuration=0;state=State.PREPARING;listener.error("");listener.changed();MediaPlayer candidate=new MediaPlayer();media=candidate;try{candidate.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());candidate.setOnPreparedListener(value->{if(!current(value,expected)){releaseDetached(value);return;}state=State.PAUSED;if(resumePosition>0)try{value.seekTo(PlaybackRules.clampSeek(resumePosition,duration()));}catch(IllegalStateException e){fail(value,expected,"resume",0,0,e);return;}startSafely(expected,value);listener.changed();});candidate.setOnCompletionListener(value->complete(value,expected));candidate.setOnErrorListener((value,what,extra)->{fail(value,expected,"onError",what,extra,null);return true;});if(pendingSource!=null){activeSource=pendingSource;pendingSource=null;candidate.setDataSource(activeSource);}else candidate.setDataSource(context,android.net.Uri.parse(api.stream(server,activeSong,attempts.current())));candidate.prepareAsync();}catch(Exception e){fail(candidate,expected,"source/prepare",0,0,e);}}
-    private boolean current(MediaPlayer value,int expected){return expected==generation&&value==media&&state!=State.RELEASED;}
-    private boolean canReadMedia(){return state==State.PAUSED||state==State.PLAYING;}
-    private void startSafely(int expected,MediaPlayer value){if(!current(value,expected)||state!=State.PAUSED)return;if(!requestFocus())return;try{value.start();if(!current(value,expected))return;state=State.PLAYING;attemptStartPosition=Math.max(0,resumePosition);refreshPrefetch();scheduleTick(expected,value);}catch(Exception e){fail(value,expected,"start",0,0,e);}}
-    private void pauseSafely(){if(state!=State.PLAYING||media==null)return;try{media.pause();state=State.PAUSED;}catch(IllegalStateException e){fail(media,generation,"pause",0,0,e);}finally{abandonFocus();}}
-    private void scheduleTick(int expected,MediaPlayer expectedMedia){handler.removeCallbacksAndMessages(null);handler.postDelayed(()->tick(expected,expectedMedia),500);}
-    private void tick(int expected,MediaPlayer expectedMedia){if(!current(expectedMedia,expected)||state!=State.PLAYING)return;int duration=duration(),position=position();lastDuration=duration;lastPosition=position;if(position-attemptStartPosition>=30000)retryRound=0;if(resumePosition>0&&position>=Math.max(0,resumePosition-1000))resumePosition=0;if(!submitted&&position>=PlaybackRules.scrobbleThresholdMs(duration)){submitted=true;if(server!=null&&activeSong!=null)api.scrobble(server,activeSong.id,true);}listener.progress();if(current(expectedMedia,expected)&&state==State.PLAYING)handler.postDelayed(()->tick(expected,expectedMedia),500);}
-    private boolean requestFocus(){if(focus==null)focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()).setOnAudioFocusChangeListener(this).build();return audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;}
-    public void onAudioFocusChange(int change){if(change==AudioManager.AUDIOFOCUS_LOSS||change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT||change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK){pauseSafely();listener.changed();}}
-    void pauseForBackground(){prefetch.cancel();if(state==State.PREPARING){generation++;handler.removeCallbacksAndMessages(null);invalidateMedia();closePendingSource();abandonFocus();state=State.IDLE;}else pauseSafely();listener.changed();}
-    void stop(){reset();}
-    void release(){reset();prefetch.shutdown();state=State.RELEASED;}
-    private void reset(){generation++;handler.removeCallbacksAndMessages(null);prefetch.cancel();invalidateMedia();closePendingSource();abandonFocus();state=State.IDLE;activeSong=null;attempts=null;submitted=false;lastPosition=0;lastDuration=0;resumePosition=0;retryRound=0;}
-    private void complete(MediaPlayer value,int expected){if(!current(value,expected))return;handler.removeCallbacksAndMessages(null);releaseCurrent(value);abandonFocus();state=State.IDLE;resumePosition=0;if(queue.next())load();else{listener.error("");listener.changed();}}
-    private void fail(MediaPlayer value,int expected,String stage,int what,int extra,Exception exception){if(expected!=generation){if(value!=null)releaseDetached(value);return;}if(value!=null&&!current(value,expected)){releaseDetached(value);return;}int failedAt=lastPosition;if(value!=null)try{failedAt=Math.max(failedAt,value.getCurrentPosition());}catch(Exception ignored){}resumePosition=Math.max(resumePosition,failedAt);logFailure(stage,what,extra,exception);if(value!=null)releaseCurrent(value);else invalidateMedia();abandonFocus();state=State.PREPARING;if(attempts!=null&&attempts.retryAfterFailure()){beginAttempt(expected);return;}attempts=new PlaybackRules.Attempts(profile);int delay=PlaybackRules.retryDelayMs(++retryRound);listener.error("Retrying "+(activeSong==null?"track":activeSong.title)+"...");listener.changed();handler.postDelayed(()->beginAttempt(expected),delay);}
-    private void logFailure(String stage,int what,int extra,Exception exception){Models.Song song=activeSong;String attempt=attempts==null?"unknown":attempts.current().name().toLowerCase(java.util.Locale.US);String exceptionClass=exception==null?"none":exception.getClass().getSimpleName();Log.w(TAG,"Playback failure songId="+logValue(song==null?"":song.id)+" title="+logValue(song==null?"":song.title)+" suffix="+logValue(song==null?"":song.suffix)+" contentType="+logValue(song==null?"":song.contentType)+" bitRate="+(song==null?0:song.bitRate)+" attempt="+attempt+" stage="+stage+" position="+resumePosition+" what="+what+" extra="+extra+" exception="+exceptionClass);}
-    private String logValue(String value){if(value==null)return "";String sanitized=value.replaceAll("[\\p{Cntrl}]"," ");return sanitized.substring(0,Math.min(sanitized.length(),160));}
-    private void refreshPrefetch(){if(server==null||state==State.RELEASED){prefetch.cancel();return;}Models.Song next=queue.nextSong();if(next==null){prefetch.cancel();return;}PlaybackRules.Attempt attempt=new PlaybackRules.Attempts(profile).current();int activeBytes=activeSource==null?0:activeSource.length();prefetch.start(prefetchKey(next,attempt),api.stream(server,next,attempt),MemoryPrefetch.MAX_BYTES-activeBytes);}
-    private String prefetchKey(Models.Song song,PlaybackRules.Attempt attempt){return server.id+"\u0000"+song.id+"\u0000"+attempt.name();}
-    private void abandonFocus(){if(focus!=null){audio.abandonAudioFocusRequest(focus);focus=null;}}
-    private void invalidateMedia(){MediaPlayer value=media;media=null;if(value!=null)releaseDetached(value);closeActiveSource();}
-    private void releaseCurrent(MediaPlayer value){if(media==value){media=null;releaseDetached(value);closeActiveSource();}else releaseDetached(value);}
-    private void closeActiveSource(){if(activeSource!=null){activeSource.close();activeSource=null;}}
-    private void closePendingSource(){if(pendingSource!=null){pendingSource.close();pendingSource=null;}}
-    private void releaseDetached(MediaPlayer value){try{value.setOnPreparedListener(null);value.setOnErrorListener(null);value.setOnCompletionListener(null);value.release();}catch(Exception ignored){}}
+    void progress();
+
+    void error(String message);
+
+    void ended();
+  }
+
+  private enum State {
+    IDLE,
+    PREPARING,
+    PAUSED,
+    PLAYING,
+    RELEASED
+  }
+
+  private final Context context;
+  private final Subsonic api;
+  private final QueueManager queue;
+  private final OfflineStore offline;
+  private final AudioManager audio;
+  private final PowerManager.WakeLock preparationWakeLock;
+  private final Handler handler = new Handler(Looper.getMainLooper());
+  private final Listener listener;
+  private final PlaybackRules.Profile profile;
+  private final MemoryPrefetch prefetch = new MemoryPrefetch();
+  private MediaPlayer media;
+  private AudioFocusRequest focus;
+  private Models.Server server;
+  private Models.Song activeSong;
+  private PlaybackRules.Attempts attempts;
+  private MemoryPrefetch.Source activeSource, pendingSource;
+  private java.io.File localFile;
+  private State state = State.IDLE;
+  private boolean submitted, localAttempt;
+  private int generation,
+      lastPosition,
+      lastDuration,
+      resumePosition,
+      attemptStartPosition,
+      retryRound;
+
+  MusicPlayer(
+      Context context, Subsonic api, QueueManager queue, OfflineStore offline, Listener listener) {
+    this.context = context;
+    this.api = api;
+    this.queue = queue;
+    this.offline = offline;
+    this.listener = listener;
+    audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+    PowerManager power = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+    preparationWakeLock =
+        power.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK, context.getPackageName() + ":playback-preparation");
+    preparationWakeLock.setReferenceCounted(false);
+    profile =
+        PlaybackRules.profile(Build.MANUFACTURER, Build.MODEL, Build.DEVICE, Build.VERSION.SDK_INT);
+  }
+
+  void setServer(Models.Server value) {
+    if (server == null || value == null || !server.id.equals(value.id)) {
+      reset();
+      queue.clear();
+    }
+    server = value;
+  }
+
+  void playList(java.util.List<Models.Song> songs, int index) {
+    if (queue.replace(songs, index)) load();
+  }
+
+  void append(Models.Song song) {
+    boolean empty = queue.current() == null;
+    if (queue.append(song) && empty) load();
+    else {
+      refreshPrefetch();
+      listener.changed();
+    }
+  }
+
+  void queueChanged() {
+    refreshPrefetch();
+    listener.changed();
+  }
+
+  void select(int index) {
+    if (queue.select(index)) load();
+  }
+
+  void next() {
+    if (queue.next()) load();
+    else {
+      stop();
+      listener.ended();
+    }
+  }
+
+  void previous() {
+    if (canReadMedia() && position() > 5000) {
+      seek(0);
+      listener.changed();
+      return;
+    }
+    if (queue.previous()) load();
+  }
+
+  void toggle() {
+    switch (state) {
+      case PLAYING -> pauseSafely();
+      case PAUSED -> startSafely(generation, media);
+      case IDLE -> {
+        if (queue.current() != null) load();
+      }
+      default -> {
+        return;
+      }
+    }
+    listener.changed();
+  }
+
+  void seek(int millis) {
+    if (canReadMedia() && media != null)
+      try {
+        media.seekTo(PlaybackRules.clampSeek(millis, duration()));
+      } catch (IllegalStateException e) {
+        fail(media, generation, "seek", 0, 0, e);
+      }
+  }
+
+  int position() {
+    if (!canReadMedia() || media == null) return 0;
+    try {
+      return media.getCurrentPosition();
+    } catch (IllegalStateException e) {
+      return 0;
+    }
+  }
+
+  int duration() {
+    int fallbackDuration = queue.current() == null ? 0 : queue.current().duration * 1000;
+    if (!canReadMedia() || media == null) return fallbackDuration;
+    try {
+      int value = media.getDuration();
+      return value > 0 ? value : fallbackDuration;
+    } catch (IllegalStateException e) {
+      return fallbackDuration;
+    }
+  }
+
+  boolean playing() {
+    return state == State.PLAYING;
+  }
+
+  boolean loading() {
+    return state == State.PREPARING;
+  }
+
+  private void load() {
+    if (server == null || queue.current() == null || state == State.RELEASED) return;
+    handler.removeCallbacksAndMessages(null);
+    invalidateMedia();
+    closePendingSource();
+    abandonFocus();
+    int expected = ++generation;
+    activeSong = queue.current();
+    attempts = new PlaybackRules.Attempts(profile);
+    localFile = offline.savedFile(server, activeSong.id);
+    localAttempt = localFile != null;
+    pendingSource =
+        localAttempt ? null : prefetch.take(prefetchKey(activeSong, attempts.current()));
+    submitted = false;
+    lastPosition = 0;
+    lastDuration = 0;
+    resumePosition = 0;
+    retryRound = 0;
+    if (!localAttempt && !NetworkMonitor.connected(context)) {
+      state = State.IDLE;
+      listener.error("This track is not saved for offline listening.");
+      listener.changed();
+      return;
+    }
+    if (!localAttempt) api.scrobble(server, activeSong.id, false);
+    beginAttempt(expected);
+  }
+
+  private void beginAttempt(int expected) {
+    if (expected != generation || activeSong == null || attempts == null || state == State.RELEASED)
+      return;
+    holdPreparationWakeLock(120000);
+    lastPosition = 0;
+    lastDuration = 0;
+    state = State.PREPARING;
+    listener.error("");
+    listener.changed();
+    MediaPlayer candidate = new MediaPlayer();
+    media = candidate;
+    try {
+      candidate.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK);
+      candidate.setAudioAttributes(
+          new AudioAttributes.Builder()
+              .setUsage(AudioAttributes.USAGE_MEDIA)
+              .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+              .build());
+      candidate.setOnPreparedListener(
+          value -> {
+            if (!current(value, expected)) {
+              releaseDetached(value);
+              return;
+            }
+            state = State.PAUSED;
+            if (resumePosition > 0)
+              try {
+                value.seekTo(PlaybackRules.clampSeek(resumePosition, duration()));
+              } catch (IllegalStateException e) {
+                fail(value, expected, "resume", 0, 0, e);
+                return;
+              }
+            startSafely(expected, value);
+            listener.changed();
+          });
+      candidate.setOnCompletionListener(value -> complete(value, expected));
+      candidate.setOnErrorListener(
+          (value, what, extra) -> {
+            fail(value, expected, "onError", what, extra, null);
+            return true;
+          });
+      if (localAttempt && localFile != null) candidate.setDataSource(localFile.getAbsolutePath());
+      else if (pendingSource != null) {
+        activeSource = pendingSource;
+        pendingSource = null;
+        candidate.setDataSource(activeSource);
+      } else
+        candidate.setDataSource(
+            context, android.net.Uri.parse(api.stream(server, activeSong, attempts.current())));
+      candidate.prepareAsync();
+    } catch (Exception e) {
+      fail(candidate, expected, "source/prepare", 0, 0, e);
+    }
+  }
+
+  private boolean current(MediaPlayer value, int expected) {
+    return expected == generation && value == media && state != State.RELEASED;
+  }
+
+  private boolean canReadMedia() {
+    return state == State.PAUSED || state == State.PLAYING;
+  }
+
+  private void startSafely(int expected, MediaPlayer value) {
+    if (!current(value, expected) || state != State.PAUSED) return;
+    if (!requestFocus()) return;
+    try {
+      value.start();
+      if (!current(value, expected)) return;
+      releasePreparationWakeLock();
+      state = State.PLAYING;
+      attemptStartPosition = Math.max(0, resumePosition);
+      refreshPrefetch();
+      scheduleTick(expected, value);
+    } catch (Exception e) {
+      fail(value, expected, "start", 0, 0, e);
+    }
+  }
+
+  private void pauseSafely() {
+    if (state != State.PLAYING || media == null) return;
+    try {
+      media.pause();
+      state = State.PAUSED;
+    } catch (IllegalStateException e) {
+      fail(media, generation, "pause", 0, 0, e);
+    } finally {
+      abandonFocus();
+    }
+  }
+
+  private void scheduleTick(int expected, MediaPlayer expectedMedia) {
+    handler.removeCallbacksAndMessages(null);
+    handler.postDelayed(() -> tick(expected, expectedMedia), 500);
+  }
+
+  private void tick(int expected, MediaPlayer expectedMedia) {
+    if (!current(expectedMedia, expected) || state != State.PLAYING) return;
+    int duration = duration(), position = position();
+    lastDuration = duration;
+    lastPosition = position;
+    if (position - attemptStartPosition >= 30000) retryRound = 0;
+    if (resumePosition > 0 && position >= Math.max(0, resumePosition - 1000)) resumePosition = 0;
+    if (!submitted && position >= PlaybackRules.scrobbleThresholdMs(duration)) {
+      submitted = true;
+      if (server != null && activeSong != null) api.scrobble(server, activeSong.id, true);
+    }
+    listener.progress();
+    if (current(expectedMedia, expected) && state == State.PLAYING)
+      handler.postDelayed(() -> tick(expected, expectedMedia), 500);
+  }
+
+  private boolean requestFocus() {
+    if (focus == null)
+      focus =
+          new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+              .setAudioAttributes(
+                  new AudioAttributes.Builder()
+                      .setUsage(AudioAttributes.USAGE_MEDIA)
+                      .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                      .build())
+              .setOnAudioFocusChangeListener(this)
+              .build();
+    return audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+  }
+
+  public void onAudioFocusChange(int change) {
+    if (change == AudioManager.AUDIOFOCUS_LOSS
+        || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+        || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+      pauseSafely();
+      listener.changed();
+    }
+  }
+
+  void stop() {
+    reset();
+  }
+
+  void release() {
+    reset();
+    prefetch.shutdown();
+    state = State.RELEASED;
+  }
+
+  private void reset() {
+    generation++;
+    handler.removeCallbacksAndMessages(null);
+    prefetch.cancel();
+    invalidateMedia();
+    closePendingSource();
+    abandonFocus();
+    releasePreparationWakeLock();
+    state = State.IDLE;
+    activeSong = null;
+    attempts = null;
+    submitted = false;
+    lastPosition = 0;
+    lastDuration = 0;
+    resumePosition = 0;
+    retryRound = 0;
+  }
+
+  private void complete(MediaPlayer value, int expected) {
+    if (!current(value, expected)) return;
+    handler.removeCallbacksAndMessages(null);
+    releaseCurrent(value);
+    abandonFocus();
+    releasePreparationWakeLock();
+    state = State.IDLE;
+    resumePosition = 0;
+    if (queue.next()) load();
+    else {
+      listener.error("");
+      listener.ended();
+    }
+  }
+
+  private void fail(
+      MediaPlayer value, int expected, String stage, int what, int extra, Exception exception) {
+    if (expected != generation) {
+      if (value != null) releaseDetached(value);
+      return;
+    }
+    if (value != null && !current(value, expected)) {
+      releaseDetached(value);
+      return;
+    }
+    int failedAt = lastPosition;
+    if (value != null)
+      try {
+        failedAt = Math.max(failedAt, value.getCurrentPosition());
+      } catch (Exception ignored) {
+      }
+    resumePosition = Math.max(resumePosition, failedAt);
+    logFailure(stage, what, extra, exception);
+    if (value != null) releaseCurrent(value);
+    else invalidateMedia();
+    abandonFocus();
+    state = State.PREPARING;
+    if (localAttempt) {
+      localAttempt = false;
+      offline.invalidate(server, activeSong.id, "Downloaded file could not be played.");
+      if (NetworkMonitor.connected(context)) {
+        beginAttempt(expected);
+        return;
+      }
+    }
+    if (!NetworkMonitor.connected(context)) {
+      state = State.IDLE;
+      releasePreparationWakeLock();
+      listener.error("This track is not available offline.");
+      listener.changed();
+      return;
+    }
+    if (attempts != null && attempts.retryAfterFailure()) {
+      beginAttempt(expected);
+      return;
+    }
+    attempts = new PlaybackRules.Attempts(profile);
+    int delay = PlaybackRules.retryDelayMs(++retryRound);
+    holdPreparationWakeLock(delay + 120000L);
+    listener.error("Retrying " + (activeSong == null ? "track" : activeSong.title) + "...");
+    listener.changed();
+    handler.postDelayed(() -> beginAttempt(expected), delay);
+  }
+
+  private void logFailure(String stage, int what, int extra, Exception exception) {
+    Models.Song song = activeSong;
+    String attempt =
+        attempts == null ? "unknown" : attempts.current().name().toLowerCase(java.util.Locale.US);
+    String exceptionClass = exception == null ? "none" : exception.getClass().getSimpleName();
+    Log.w(
+        TAG,
+        "Playback failure songId="
+            + logValue(song == null ? "" : song.id)
+            + " title="
+            + logValue(song == null ? "" : song.title)
+            + " suffix="
+            + logValue(song == null ? "" : song.suffix)
+            + " contentType="
+            + logValue(song == null ? "" : song.contentType)
+            + " bitRate="
+            + (song == null ? 0 : song.bitRate)
+            + " attempt="
+            + attempt
+            + " stage="
+            + stage
+            + " position="
+            + resumePosition
+            + " what="
+            + what
+            + " extra="
+            + extra
+            + " exception="
+            + exceptionClass);
+  }
+
+  private String logValue(String value) {
+    if (value == null) return "";
+    String sanitized = value.replaceAll("[\\p{Cntrl}]", " ");
+    return sanitized.substring(0, Math.min(sanitized.length(), 160));
+  }
+
+  private void refreshPrefetch() {
+    if (server == null || state == State.RELEASED) {
+      prefetch.cancel();
+      return;
+    }
+    Models.Song next = queue.nextSong();
+    if (next == null) {
+      prefetch.cancel();
+      return;
+    }
+    PlaybackRules.Attempt attempt = new PlaybackRules.Attempts(profile).current();
+    int activeBytes = activeSource == null ? 0 : activeSource.length();
+    prefetch.start(
+        prefetchKey(next, attempt),
+        api.stream(server, next, attempt),
+        MemoryPrefetch.MAX_BYTES - activeBytes);
+  }
+
+  private String prefetchKey(Models.Song song, PlaybackRules.Attempt attempt) {
+    return server.id + "\u0000" + song.id + "\u0000" + attempt.name();
+  }
+
+  private void abandonFocus() {
+    if (focus != null) {
+      audio.abandonAudioFocusRequest(focus);
+      focus = null;
+    }
+  }
+
+  private void invalidateMedia() {
+    MediaPlayer value = media;
+    media = null;
+    if (value != null) releaseDetached(value);
+    closeActiveSource();
+  }
+
+  private void releaseCurrent(MediaPlayer value) {
+    if (media == value) {
+      media = null;
+      releaseDetached(value);
+      closeActiveSource();
+    } else releaseDetached(value);
+  }
+
+  private void closeActiveSource() {
+    if (activeSource != null) {
+      activeSource.close();
+      activeSource = null;
+    }
+  }
+
+  private void closePendingSource() {
+    if (pendingSource != null) {
+      pendingSource.close();
+      pendingSource = null;
+    }
+  }
+
+  private void holdPreparationWakeLock(long timeout) {
+    releasePreparationWakeLock();
+    preparationWakeLock.acquire(timeout);
+  }
+
+  private void releasePreparationWakeLock() {
+    if (preparationWakeLock.isHeld()) preparationWakeLock.release();
+  }
+
+  private void releaseDetached(MediaPlayer value) {
+    try {
+      value.setOnPreparedListener(null);
+      value.setOnErrorListener(null);
+      value.setOnCompletionListener(null);
+      value.release();
+    } catch (Exception ignored) {
+    }
+  }
 }

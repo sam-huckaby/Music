@@ -16,4 +16,8 @@ public final class UiLayoutTest {
         assertEquals(54, Ui.songListHeight(1));
         assertEquals(540, Ui.songListHeight(10));
     }
+
+    @Test public void songListHeightIncludesRoundedRowsAndDividers() {
+        assertEquals(58 * 82, Ui.songListHeight(16f / 15f, 82));
+    }
 }

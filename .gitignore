@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# Android build output
+android/.gradle/
+android/build/
+android/app/build/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

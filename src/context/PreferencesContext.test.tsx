@@ -24,7 +24,7 @@ describe('PreferencesProvider', () => {
     expect(checkbox).not.toBeChecked()
     fireEvent.click(checkbox)
     expect(checkbox).toBeChecked()
-    expect(localStorage.getItem('music-device-preferences-v1')).toBe('{"reducedArtwork":true}')
+    expect(localStorage.getItem('music-device-preferences-v1')).toBe('{"reducedArtwork":true,"visualizationMode":"cover"}')
 
     first.unmount()
     render(<PreferencesProvider><PreferenceSwitch /></PreferencesProvider>)

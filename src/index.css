@@ -161,7 +161,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .now-art-shell { position: relative; width: 100%; max-width: 520px; justify-self: end; touch-action: none; user-select: none; transition: transform .2s ease-out; }
 .now-art-shell.is-dragging { transition: none; }
 .now-back { position: absolute; z-index: 2; top: 50%; left: -48px; transform: translateY(-50%); }
-.now-art { position: relative; width: 100%; }
+.now-art { position: relative; display: block; width: 100%; padding: 0; border: 0; color: inherit; background: none; cursor: pointer; }
 .now-art img { -webkit-user-drag: none; }
 .now-art .artwork { position: relative; z-index: 1; border-radius: 7px; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
 .art-glow { position: absolute; inset: 12%; border-radius: 50%; background: #b67c36; filter: blur(90px); opacity: .25; }
@@ -202,6 +202,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .queue-empty { display: grid; justify-items: center; gap: 8px; padding: 34px 10px; color: var(--quiet); text-align: center; }
 .queue-empty svg { width: 25px; }
 .queue-empty p { margin: 0; font-size: 12px; }
+
+.visualization { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; overflow: hidden; background: #000; }
+.visualization-stage { position: absolute; inset: 0; cursor: pointer; }
+.visualization-media { display: block; width: 100%; height: 100%; aspect-ratio: auto; object-fit: cover; border-radius: 0; box-shadow: none; }
+.visualization-settings { position: absolute; z-index: 2; top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); color: var(--ink); opacity: .5; background: rgba(0, 0, 0, .35); }
+.visualization-settings:hover, .visualization-settings:focus-visible { opacity: 1; background: rgba(0, 0, 0, .55); }
+.visualization-dialog-backdrop { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(0, 0, 0, .55); backdrop-filter: blur(7px); }
+.visualization-dialog { position: relative; width: min(560px, 100%); max-height: min(90dvh, 520px); overflow-y: auto; padding: 32px; border: 1px solid #3f3d36; border-radius: 10px; background: #1c1c18; box-shadow: 0 30px 100px #000; }
+.visualization-dialog h2 { margin: 3px 0 22px; font-size: 36px; }
+.visualization-options { display: grid; gap: 10px; }
+.visualization-option { display: grid; gap: 5px; min-height: 70px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); text-align: left; cursor: pointer; }
+.visualization-option:hover, .visualization-option:focus-visible { border-color: rgba(230, 184, 92, .55); background: var(--raised); }
+.visualization-option.is-selected { border-color: var(--gold); background: rgba(230, 184, 92, .12); }
+.visualization-option small { color: var(--muted); }
 
 .setup-page { display: grid; grid-template-columns: minmax(340px, 1.05fr) minmax(480px, .95fr); min-height: 100vh; }
 .setup-story { position: relative; display: flex; flex-direction: column; justify-content: center; padding: clamp(45px, 8vw, 120px); overflow: hidden; background: radial-gradient(circle at 10% 90%, #65482a, transparent 40%), linear-gradient(135deg, #1d1b16, #11110f); }
@@ -351,4 +365,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+@media (max-width: 700px) {
+  .visualization-dialog { padding: 27px 22px; }
+  .visualization-dialog h2 { font-size: 31px; }
 }

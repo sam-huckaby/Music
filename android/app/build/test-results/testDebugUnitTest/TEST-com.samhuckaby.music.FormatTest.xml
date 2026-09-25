@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.samhuckaby.music.FormatTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-09-17T11:56:59" hostname="Sams-MacBook-Pro.local" time="0.001">
-  <properties/>
-  <testcase name="validatesAbsoluteHttpAddresses" classname="com.samhuckaby.music.FormatTest" time="0.001"/>
-  <testcase name="normalizesServerAddress" classname="com.samhuckaby.music.FormatTest" time="0.0"/>
-  <testcase name="formatsDuration" classname="com.samhuckaby.music.FormatTest" time="0.0"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

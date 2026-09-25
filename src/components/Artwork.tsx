@@ -10,9 +10,10 @@ interface ArtworkProps {
   alt: string
   size?: number
   round?: boolean
+  className?: string
 }
 
-export function Artwork({ coverArt, alt, size = 320, round = false }: ArtworkProps) {
+export function Artwork({ coverArt, alt, size = 320, round = false, className = '' }: ArtworkProps) {
   const { activeServer } = useServers()
   const { reducedArtwork } = usePreferences()
   const [failedSrc, setFailedSrc] = useState('')
@@ -24,7 +25,7 @@ export function Artwork({ coverArt, alt, size = 320, round = false }: ArtworkPro
 
   if (!src || failedSrc === src) {
     return (
-      <div className={`artwork artwork--fallback ${round ? 'artwork--round' : ''}`} aria-label={alt}>
+      <div className={`artwork artwork--fallback ${round ? 'artwork--round' : ''} ${className}`.trim()} aria-label={alt}>
         <Disc3 aria-hidden="true" />
       </div>
     )
@@ -32,7 +33,7 @@ export function Artwork({ coverArt, alt, size = 320, round = false }: ArtworkPro
 
   return (
     <img
-      className={`artwork ${round ? 'artwork--round' : ''}`}
+      className={`artwork ${round ? 'artwork--round' : ''} ${className}`.trim()}
       src={src}
       alt={alt}
       loading="lazy"
