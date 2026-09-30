@@ -105,7 +105,7 @@ final class Models {
   }
 
   static class Song {
-    final String id, title, album, albumId, artist, artistId, coverArt, suffix, contentType;
+    final String id, title, album, albumId, artist, artistId, coverArt, suffix, contentType, genre;
     final int duration, year, track, bitRate;
     final List<Role> roles;
 
@@ -119,6 +119,7 @@ final class Models {
       coverArt = "";
       suffix = "";
       contentType = "";
+      genre = "";
       duration = 0;
       year = 0;
       track = 0;
@@ -136,6 +137,7 @@ final class Models {
       coverArt = o.optString("coverArt", albumId);
       suffix = o.optString("suffix");
       contentType = o.optString("contentType");
+      genre = o.optString("genre");
       duration = o.optInt("duration");
       year = o.optInt("year");
       track = o.optInt("track");
@@ -167,6 +169,7 @@ final class Models {
         o.put("coverArt", coverArt);
         o.put("suffix", suffix);
         o.put("contentType", contentType);
+        o.put("genre", genre);
         o.put("duration", duration);
         o.put("year", year);
         o.put("track", track);
@@ -189,6 +192,23 @@ final class Models {
         cap = Character.isWhitespace(c);
       }
       return b.toString();
+    }
+  }
+
+  static final class Genre {
+    final String name;
+    final int songCount, albumCount;
+
+    Genre(JSONObject o) {
+      name = o.optString("value");
+      songCount = o.optInt("songCount");
+      albumCount = o.optInt("albumCount");
+    }
+
+    Genre(String name, int songCount, int albumCount) {
+      this.name = name;
+      this.songCount = songCount;
+      this.albumCount = albumCount;
     }
   }
 

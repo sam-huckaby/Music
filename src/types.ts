@@ -27,7 +27,14 @@ export interface Album {
   releaseDate?: ItemDate
   originalReleaseDate?: ItemDate
   genre?: string
+  genres?: Array<{ name: string }>
   starred?: string
+}
+
+export interface Genre {
+  value: string
+  songCount: number
+  albumCount: number
 }
 
 export interface Song {

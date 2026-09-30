@@ -20,4 +20,11 @@ public final class UiLayoutTest {
     @Test public void songListHeightIncludesRoundedRowsAndDividers() {
         assertEquals(58 * 82, Ui.songListHeight(16f / 15f, 82));
     }
+
+    @Test public void miniPlayerIsVisibleOutsideNowPlayingWhenSongExists() {
+        assertEquals(false, Ui.miniPlayerVisible("now", true));
+        assertEquals(true, Ui.miniPlayerVisible("home", true));
+        assertEquals(true, Ui.miniPlayerVisible("artist", true));
+        assertEquals(false, Ui.miniPlayerVisible("home", false));
+    }
 }

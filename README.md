@@ -28,10 +28,11 @@ bun run build
 ## Included
 
 - Multiple saved Navidrome server profiles with connection testing
-- Recently played and newest album rows
+- Recently played, genre, and newest album rows
 - Artist and paginated album libraries
-- Search across artists, albums, and songs
-- Album and artist detail views
+- Alphabetical genre library with paginated album and song views
+- Search across artists, albums, and songs, including matches from genre names
+- Album, artist, and genre detail views
 - In-memory playback queue, scrobbling, seeking, and skip controls
 - Persistent mini-player and full-screen Now Playing view
 - Full-viewport Now Playing visualization with persisted album-cover and muted video modes

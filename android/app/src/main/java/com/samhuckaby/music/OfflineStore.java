@@ -11,6 +11,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import org.json.JSONObject;
 
 final class OfflineStore extends SQLiteOpenHelper {
@@ -290,7 +291,58 @@ final class OfflineStore extends SQLiteOpenHelper {
       if (song.title.toLowerCase(Locale.ROOT).contains(q)
           || song.artist.toLowerCase(Locale.ROOT).contains(q)
           || song.album.toLowerCase(Locale.ROOT).contains(q)) songs.add(song);
-    return new Subsonic.SearchResult(artists, albums, songs);
+    ArrayList<Models.Album> genreAlbums = new ArrayList<>();
+    ArrayList<Models.Song> genreSongs = new ArrayList<>();
+    for (Models.Genre genre : GenreRules.matches(genres(server), query, 5)) {
+      genreAlbums.addAll(albumsByGenre(server, genre.name));
+      genreSongs.addAll(songsByGenre(server, genre.name));
+    }
+    return GenreRules.mergeSearch(
+        new Subsonic.SearchResult(artists, albums, songs), genreAlbums, genreSongs);
+  }
+
+  synchronized List<Models.Genre> genres(Models.Server server) {
+    LinkedHashMap<String, GenreCount> values = new LinkedHashMap<>();
+    Set<String> countedAlbums = new java.util.HashSet<>();
+    for (Row row : rows(serverKey(server), true)) {
+      Models.Song song = parseSong(row.songJson);
+      Models.Album album = parseAlbum(row.albumJson);
+      String genre = GenreRules.effective(song.genre, album.genre);
+      if (genre.isEmpty()) continue;
+      String key = genre.toLowerCase(Locale.ROOT);
+      GenreCount count = values.computeIfAbsent(key, ignored -> new GenreCount(genre));
+      count.songs++;
+      String albumKey = song.albumId.isEmpty() ? "song:" + song.id : song.albumId;
+      if (countedAlbums.add(key + "\u0000" + albumKey)) count.albums++;
+    }
+    ArrayList<Models.Genre> out = new ArrayList<>();
+    for (GenreCount value : values.values())
+      out.add(new Models.Genre(value.name, value.songs, value.albums));
+    return GenreRules.alphabetical(out);
+  }
+
+  synchronized List<Models.Album> albumsByGenre(Models.Server server, String genre) {
+    LinkedHashMap<String, Models.Album> out = new LinkedHashMap<>();
+    for (Row row : rows(serverKey(server), true)) {
+      Models.Song song = parseSong(row.songJson);
+      Models.Album album = parseAlbum(row.albumJson);
+      if (GenreRules.same(GenreRules.effective(song.genre, album.genre), genre))
+        out.putIfAbsent(song.albumId.isEmpty() ? "song:" + song.id : song.albumId, album);
+    }
+    ArrayList<Models.Album> result = new ArrayList<>(out.values());
+    result.sort(Comparator.comparing(a -> a.name.toLowerCase(Locale.ROOT)));
+    return result;
+  }
+
+  synchronized List<Models.Song> songsByGenre(Models.Server server, String genre) {
+    LinkedHashMap<String, Models.Song> out = new LinkedHashMap<>();
+    for (Row row : rows(serverKey(server), true)) {
+      Models.Song song = parseSong(row.songJson);
+      Models.Album album = parseAlbum(row.albumJson);
+      if (GenreRules.same(GenreRules.effective(song.genre, album.genre), genre))
+        out.putIfAbsent(song.id, song);
+    }
+    return new ArrayList<>(out.values());
   }
 
   synchronized int savedCount(Models.Server server) {
@@ -421,6 +473,7 @@ final class OfflineStore extends SQLiteOpenHelper {
       value.put("artistId", song.artistId);
       value.put("coverArt", song.coverArt);
       value.put("year", song.year);
+      value.put("genre", song.genre);
     } catch (Exception ignored) {
     }
     return value;
@@ -443,6 +496,15 @@ final class OfflineStore extends SQLiteOpenHelper {
     ArtistCount(String name, String cover) {
       this.name = name;
       this.cover = cover;
+    }
+  }
+
+  private static final class GenreCount {
+    final String name;
+    int songs, albums;
+
+    GenreCount(String name) {
+      this.name = name;
     }
   }
 }

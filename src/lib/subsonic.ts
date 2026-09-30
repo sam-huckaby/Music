@@ -4,10 +4,12 @@ import type {
   AlbumDetail,
   Artist,
   ArtistDetail,
+  Genre,
   SearchResults,
   ServerProfile,
   Song,
 } from '../types'
+import { mergeGenreResults, rankMatchingGenres } from './genres'
 
 const API_VERSION = '1.16.1'
 const CLIENT_NAME = 'music'
@@ -85,6 +87,51 @@ function array<T>(value: T[] | T | undefined): T[] {
   return Array.isArray(value) ? value : [value]
 }
 
+async function getGenres(server: ServerProfile, signal?: AbortSignal): Promise<Genre[]> {
+  const data = await request(server, 'getGenres', {}, signal)
+  return array((data.genres as { genre?: Genre[] } | undefined)?.genre)
+}
+
+async function getAlbumList2(
+  server: ServerProfile,
+  type: 'recent' | 'newest' | 'alphabeticalByName' | 'byGenre',
+  size = 20,
+  offset = 0,
+  genre?: string,
+  signal?: AbortSignal,
+): Promise<Album[]> {
+  const data = await request(server, 'getAlbumList2', { type, size, offset, genre }, signal)
+  return array((data.albumList2 as { album?: Album[] } | undefined)?.album)
+}
+
+async function getSongsByGenre(
+  server: ServerProfile,
+  genre: string,
+  count = 20,
+  offset = 0,
+  signal?: AbortSignal,
+): Promise<Song[]> {
+  const data = await request(server, 'getSongsByGenre', { genre, count, offset }, signal)
+  return array((data.songsByGenre as { song?: Song[] } | undefined)?.song)
+}
+
+async function search(server: ServerProfile, query: string, count = 20, signal?: AbortSignal): Promise<SearchResults> {
+  const data = await request(server, 'search3', {
+    query,
+    artistCount: count,
+    albumCount: count,
+    songCount: count,
+  }, signal)
+  const result = data.searchResult3 as
+    | { artist?: Artist[]; album?: Album[]; song?: Song[] }
+    | undefined
+  return {
+    artist: array(result?.artist),
+    album: array(result?.album),
+    song: array(result?.song),
+  }
+}
+
 export function songArtistRoles(song: Song, artistId: string) {
   const roles: string[] = []
   if (song.artistId === artistId) roles.push('Primary artist')
@@ -103,6 +150,10 @@ export function songArtistRoles(song: Song, artistId: string) {
 
 export const subsonic = {
   ping: (server: ServerProfile) => request(server, 'ping'),
+
+  getGenres,
+  getAlbumList2,
+  getSongsByGenre,
 
   async artists(server: ServerProfile, signal?: AbortSignal): Promise<Artist[]> {
     const data = await request(server, 'getArtists', {}, signal)
@@ -136,37 +187,33 @@ export const subsonic = {
     }
   },
 
-  async albums(
-    server: ServerProfile,
-    type: 'recent' | 'newest' | 'alphabeticalByName',
-    size = 20,
-    offset = 0,
-    signal?: AbortSignal,
-  ): Promise<Album[]> {
-    const data = await request(server, 'getAlbumList2', { type, size, offset }, signal)
-    return array((data.albumList2 as { album?: Album[] } | undefined)?.album)
-  },
-
   async album(server: ServerProfile, id: string, signal?: AbortSignal): Promise<AlbumDetail> {
     const data = await request(server, 'getAlbum', { id }, signal)
     return data.album as AlbumDetail
   },
 
-  async search(server: ServerProfile, query: string, count = 20, signal?: AbortSignal): Promise<SearchResults> {
-    const data = await request(server, 'search3', {
-      query,
-      artistCount: count,
-      albumCount: count,
-      songCount: count,
-    }, signal)
-    const result = data.searchResult3 as
-      | { artist?: Artist[]; album?: Album[]; song?: Song[] }
-      | undefined
-    return {
-      artist: array(result?.artist),
-      album: array(result?.album),
-      song: array(result?.song),
+  search,
+
+  async searchWithGenres(server: ServerProfile, query: string, count = 20, signal?: AbortSignal): Promise<SearchResults> {
+    const direct = await search(server, query, count, signal)
+    let matches: Genre[]
+    try {
+      matches = rankMatchingGenres(await getGenres(server, signal), query)
+    } catch (error) {
+      if (signal?.aborted) throw error
+      return direct
     }
+
+    const requests = matches.map(async (genre) => {
+      const [albums, songs] = await Promise.all([
+        getAlbumList2(server, 'byGenre', count, 0, genre.value, signal),
+        getSongsByGenre(server, genre.value, count, 0, signal),
+      ])
+      return { albums, songs }
+    })
+    const settled = await Promise.allSettled(requests)
+    if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+    return mergeGenreResults(direct, settled.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []))
   },
 
   scrobble(server: ServerProfile, id: string, submission: boolean) {

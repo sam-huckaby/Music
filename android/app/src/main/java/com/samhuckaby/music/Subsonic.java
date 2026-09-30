@@ -266,17 +266,55 @@ final class Subsonic {
     return request(s, "getArtists", Map.of(), Subsonic::parseArtists, ok, bad);
   }
 
+  static List<Models.Genre> parseGenres(JSONObject r) {
+    JSONObject genres = r.optJSONObject("genres");
+    return Models.parseArray(genres == null ? null : genres.opt("genre"), Models.Genre::new);
+  }
+
+  Call genres(Models.Server s, Success<Object> ok, Failure bad) {
+    return request(s, "getGenres", Map.of(), Subsonic::parseGenres, ok, bad);
+  }
+
   Call albums(Models.Server s, String type, int size, int offset, Success<Object> ok, Failure bad) {
     return request(
         s,
         "getAlbumList2",
         Map.of("type", type, "size", size, "offset", offset),
-        r -> {
-          JSONObject x = r.optJSONObject("albumList2");
-          return Models.parseArray(x == null ? null : x.opt("album"), Models.Album::new);
-        },
+        Subsonic::parseAlbumList,
         ok,
         bad);
+  }
+
+  Call albumsByGenre(
+      Models.Server s, String genre, int size, int offset, Success<Object> ok, Failure bad) {
+    return request(
+        s,
+        "getAlbumList2",
+        Map.of("type", "byGenre", "genre", genre, "size", size, "offset", offset),
+        Subsonic::parseAlbumList,
+        ok,
+        bad);
+  }
+
+  Call songsByGenre(
+      Models.Server s, String genre, int count, int offset, Success<Object> ok, Failure bad) {
+    return request(
+        s,
+        "getSongsByGenre",
+        Map.of("genre", genre, "count", count, "offset", offset),
+        Subsonic::parseSongsByGenre,
+        ok,
+        bad);
+  }
+
+  static List<Models.Album> parseAlbumList(JSONObject r) {
+    JSONObject albums = r.optJSONObject("albumList2");
+    return Models.parseArray(albums == null ? null : albums.opt("album"), Models.Album::new);
+  }
+
+  static List<Models.Song> parseSongsByGenre(JSONObject r) {
+    JSONObject songs = r.optJSONObject("songsByGenre");
+    return Models.parseArray(songs == null ? null : songs.opt("song"), Models.Song::new);
   }
 
   Call artist(Models.Server s, String id, Success<Object> ok, Failure bad) {

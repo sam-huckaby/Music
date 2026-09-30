@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { AlbumCard, ArtistCard } from '../components/Media'
+import { AlbumCard, ArtistCard, GenreCard } from '../components/Media'
 import { useServers } from '../context/ServerContext'
+import { pickHomeGenres } from '../lib/genres'
 import { subsonic } from '../lib/subsonic'
 import type { Artist } from '../types'
 
@@ -21,24 +22,32 @@ export function HomePage() {
   })
   const recent = useQuery({
     queryKey: ['albums', server.id, 'recent'],
-    queryFn: ({ signal }) => subsonic.albums(server, 'recent', 16, 0, signal),
+    queryFn: ({ signal }) => subsonic.getAlbumList2(server, 'recent', 100, 0, undefined, signal),
+  })
+  const genres = useQuery({
+    queryKey: ['genres', server.id],
+    queryFn: ({ signal }) => subsonic.getGenres(server, signal),
   })
   const newest = useQuery({
     queryKey: ['albums', server.id, 'newest'],
-    queryFn: ({ signal }) => subsonic.albums(server, 'newest', 16, 0, signal),
+    queryFn: ({ signal }) => subsonic.getAlbumList2(server, 'newest', 16, 0, undefined, signal),
   })
-  const error = artists.error ?? recent.error ?? newest.error
+  const error = artists.error ?? recent.error ?? genres.error ?? newest.error
 
   return (
     <div className="page home-page">
-      {error && <ErrorPanel error={error} retry={() => { void artists.refetch(); void recent.refetch(); void newest.refetch() }} />}
+      {error && <ErrorPanel error={error} retry={() => { void artists.refetch(); void recent.refetch(); void genres.refetch(); void newest.refetch() }} />}
 
       <MediaSection title="Recently played" to="/albums" loading={recent.isLoading}>
-        {recent.data?.map((album) => <AlbumCard album={album} key={album.id} />)}
+        {recent.data?.slice(0, 16).map((album) => <AlbumCard album={album} key={album.id} />)}
       </MediaSection>
 
       <MediaSection title="Across your library" to="/artists" loading={artists.isLoading}>
         {spreadArtists(artists.data ?? [], 16).map((artist) => <ArtistCard artist={artist} key={artist.id} />)}
+      </MediaSection>
+
+      <MediaSection title="Pick a genre" to="/genres" loading={genres.isLoading || recent.isLoading}>
+        {pickHomeGenres(recent.data ?? [], genres.data ?? []).map((genre) => <GenreCard genre={genre} key={genre.value} />)}
       </MediaSection>
 
       <MediaSection title="New to the shelf" to="/albums" loading={newest.isLoading}>

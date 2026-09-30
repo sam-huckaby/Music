@@ -9,6 +9,7 @@ import {
   Settings,
   SkipBack,
   SkipForward,
+  Tags,
 } from 'lucide-react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -59,6 +60,7 @@ export function Layout() {
         <NavLink to="/"><Home /> Home</NavLink>
         <NavLink to="/artists"><Library /> Artists</NavLink>
         <NavLink to="/albums"><span className="album-nav-icon">▣</span> Albums</NavLink>
+        <NavLink to="/genres"><Tags /> Genres</NavLink>
       </aside>
 
       <main className="content"><Outlet /></main>

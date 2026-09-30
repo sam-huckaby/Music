@@ -12,7 +12,7 @@ export function SearchPage() {
   const deferredQuery = useDeferredValue(query.trim())
   const results = useQuery({
     queryKey: ['search', activeServer!.id, deferredQuery],
-    queryFn: ({ signal }) => subsonic.search(activeServer!, deferredQuery, 30, signal),
+    queryFn: ({ signal }) => subsonic.searchWithGenres(activeServer!, deferredQuery, 30, signal),
     enabled: deferredQuery.length >= 2,
     gcTime: 30_000,
   })

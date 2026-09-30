@@ -4,7 +4,8 @@ import { useState } from 'react'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { Link } from 'react-router-dom'
 import { useQueuePlayer } from '../context/PlayerContext'
-import type { Album, Artist, Song } from '../types'
+import type { Album, Artist, Genre, Song } from '../types'
+import { genreColor, genreInitials } from '../lib/genres'
 import { ActionMenu } from './ActionMenu'
 import { Artwork } from './Artwork'
 
@@ -24,6 +25,18 @@ export function ArtistCard({ artist }: { artist: Artist }) {
       <Artwork coverArt={artist.coverArt ?? artist.id} alt={artist.name} round />
       <strong>{artist.name}</strong>
       <span>{artist.albumCount ? `${artist.albumCount} albums` : 'Artist'}</span>
+    </Link>
+  )
+}
+
+export function GenreCard({ genre }: { genre: Genre }) {
+  return (
+    <Link className="media-card genre-card" to={`/genres/${encodeURIComponent(genre.value)}`}>
+      <span className="genre-circle" style={{ backgroundColor: genreColor(genre.value) }} aria-hidden="true">
+        {genreInitials(genre.value)}
+      </span>
+      <strong>{genre.value}</strong>
+      <span>{genre.albumCount} {genre.albumCount === 1 ? 'album' : 'albums'}</span>
     </Link>
   )
 }

@@ -50,7 +50,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
   private MemoryPrefetch.Source activeSource, pendingSource;
   private java.io.File localFile;
   private State state = State.IDLE;
-  private boolean submitted, localAttempt;
+  private boolean submitted, localAttempt, repeatEnabled;
   private int generation,
       lastPosition,
       lastDuration,
@@ -171,6 +171,15 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
 
   boolean loading() {
     return state == State.PREPARING;
+  }
+
+  boolean repeatEnabled() {
+    return repeatEnabled;
+  }
+
+  void toggleRepeat() {
+    repeatEnabled = !repeatEnabled;
+    listener.changed();
   }
 
   private void load() {
@@ -372,7 +381,8 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     releasePreparationWakeLock();
     state = State.IDLE;
     resumePosition = 0;
-    if (queue.next()) load();
+    if (repeatEnabled && queue.repeatCurrent()) load();
+    else if (queue.next()) load();
     else {
       listener.error("");
       listener.ended();

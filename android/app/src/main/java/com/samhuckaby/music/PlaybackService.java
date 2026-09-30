@@ -206,6 +206,14 @@ public final class PlaybackService extends Service implements MusicPlayer.Listen
     return player.loading();
   }
 
+  boolean repeatEnabled() {
+    return player.repeatEnabled();
+  }
+
+  void toggleRepeat() {
+    player.toggleRepeat();
+  }
+
   private void resume() {
     if (!player.playing()) {
       ensureForeground();

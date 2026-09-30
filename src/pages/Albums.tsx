@@ -16,7 +16,7 @@ export function AlbumsPage() {
   const page = pagination.serverId === serverId ? pagination.page : 0
   const albums = useQuery({
     queryKey: ['albums', serverId, 'alphabetical', page],
-    queryFn: ({ signal }) => subsonic.albums(activeServer!, 'alphabeticalByName', PAGE_SIZE + 1, page * PAGE_SIZE, signal),
+    queryFn: ({ signal }) => subsonic.getAlbumList2(activeServer!, 'alphabeticalByName', PAGE_SIZE + 1, page * PAGE_SIZE, undefined, signal),
     placeholderData: keepPreviousData,
   })
   const pageData = albums.data ?? []

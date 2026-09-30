@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { ChevronLeft, ChevronRight, ListMusic, LoaderCircle, Pause, Play, SkipBack, SkipForward } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ListMusic, LoaderCircle, Pause, Play, Repeat, SkipBack, SkipForward } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Artwork } from '../components/Artwork'
 import { formatTime } from '../components/Media'
@@ -25,7 +25,7 @@ export function NowPlayingPage() {
   const suppressVisualizationClick = useRef(false)
   const compactQueue = useMediaQuery('(max-width: 1100px)')
   const { activeServer } = useServers()
-  const { current, queue, queueIndex, playing, loading, currentTime, duration, error, toggle, next, previous, seek } = usePlayer()
+  const { current, queue, queueIndex, playing, loading, currentTime, duration, error, repeatEnabled, toggle, next, previous, seek, toggleRepeat } = usePlayer()
   const album = useQuery({
     queryKey: ['album', activeServer!.id, current?.albumId],
     queryFn: ({ signal }) => subsonic.album(activeServer!, current!.albumId!, signal),
@@ -120,7 +120,7 @@ export function NowPlayingPage() {
         <h1>{current.title}</h1>
         <p className="now-byline">{current.artistId ? <Link to={`/artists/${current.artistId}`}>{current.artist}</Link> : current.artist}<span> from </span>{current.albumId ? <Link to={`/albums/${current.albumId}`}>{current.album}</Link> : current.album}{releaseDate && <span className="release-date"> ({releaseDate})</span>}</p>
         <div className="seek-control"><input type="range" min="0" max={duration || 1} value={Math.min(currentTime, duration || 1)} onChange={(event) => seek(Number(event.target.value))} aria-label="Track position" /><div><span>{formatTime(currentTime)}</span><span>-{formatTime(Math.max(0, duration - currentTime))}</span></div></div>
-        <div className="transport"><button className="icon-button" type="button" onClick={previous} disabled={queueIndex === 0 && currentTime < 5} aria-label="Previous track"><SkipBack fill="currentColor" /></button><button className="player-button player-button--large" type="button" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>{loading ? <LoaderCircle className="spin" /> : playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}</button><button className="icon-button" type="button" onClick={next} disabled={queueIndex >= queue.length - 1} aria-label="Next track"><SkipForward fill="currentColor" /></button></div>
+        <div className="transport"><button className="repeat-button icon-button" type="button" onClick={toggleRepeat} aria-label={repeatEnabled ? 'Disable repeat' : 'Enable repeat'} aria-pressed={repeatEnabled}><Repeat /></button><button className="icon-button" type="button" onClick={previous} disabled={queueIndex === 0 && currentTime < 5} aria-label="Previous track"><SkipBack fill="currentColor" /></button><button className="player-button player-button--large" type="button" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>{loading ? <LoaderCircle className="spin" /> : playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}</button><button className="icon-button" type="button" onClick={next} disabled={queueIndex >= queue.length - 1} aria-label="Next track"><SkipForward fill="currentColor" /></button></div>
         {error && <p className="player-error">{error}</p>}
       </section>
       <button

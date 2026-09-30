@@ -24,6 +24,7 @@ import android.os.Looper;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.text.method.PasswordTransformationMethod;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -52,6 +53,7 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -59,6 +61,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 public final class MainActivity extends android.app.Activity
     implements PlaybackService.Client, Ui.SongActions {
@@ -82,7 +85,7 @@ public final class MainActivity extends android.app.Activity
   private final ArrayList<Subsonic.Call> calls = new ArrayList<>();
   private TextView miniTitle, miniArtist, nowTime, nowRemaining, nowError, topSearchLabel;
   private ImageView miniArt, topSearchIcon;
-  private ImageButton miniPlay, nowPlay, miniPrevious, miniNext, topSettings;
+  private ImageButton miniPlay, nowPlay, miniPrevious, miniNext, nowRepeat, queueRepeat, topSettings;
   private ProgressBar miniLoading, nowLoading;
   private SeekBar nowSeek;
   private View miniProgress, topSearch;
@@ -98,8 +101,8 @@ public final class MainActivity extends android.app.Activity
   private long boundQueueRevision = -1;
   private Route currentRoute = new Route("home", null, 0),
       nowReturnRoute,
-      detailReturnRoute,
       restoredRoute;
+  private final ArrayDeque<Route> detailBackStack = new ArrayDeque<>();
   private boolean bound, initialized, bindingRequested, offlineMode;
   private final BroadcastReceiver offlineChanges =
       new BroadcastReceiver() {
@@ -372,8 +375,11 @@ public final class MainActivity extends android.app.Activity
     }
     offlineMode = value;
     Route route = currentRoute;
+    ArrayDeque<Route> parents = new ArrayDeque<>(detailBackStack);
     cancelCalls();
     buildShell("home");
+    detailBackStack.clear();
+    detailBackStack.addAll(parents);
     if (!route.screen().equals("home")) navigate(route);
   }
 
@@ -421,18 +427,33 @@ public final class MainActivity extends android.app.Activity
 
   private void show(String destination) {
     if (destination.equals("now") && !screen.equals("now")) nowReturnRoute = currentRoute;
-    screen = destination;
-    updateTopNav();
+    if (!destination.equals("now")) detailBackStack.clear();
+    setScreen(destination);
     cancelCalls();
     content.removeAllViews();
     switch (destination) {
       case "search" -> showSearch();
       case "artists" -> showArtists(0);
       case "albums" -> showAlbums(0);
+      case "genres" -> showGenres(0);
       case "settings" -> showSettings();
       case "now" -> showNowPlaying();
       default -> showHome();
     }
+  }
+
+  private void setScreen(String destination) {
+    screen = destination;
+    updateTopNav();
+    refreshMiniVisibility();
+  }
+
+  private void refreshMiniVisibility() {
+    if (mini == null) return;
+    mini.setVisibility(
+        Ui.miniPlayerVisible(screen, queue != null && queue.current() != null)
+            ? View.VISIBLE
+            : View.GONE);
   }
 
   private void updateTopNav() {
@@ -491,26 +512,51 @@ public final class MainActivity extends android.app.Activity
     content.addView(scroll);
     LinearLayout recent = homeSection(page, "Recently played", "albums"),
         artists = homeSection(page, "Across your library", "artists"),
+        genres = homeSection(page, "Pick a genre", "genres"),
         newest = homeSection(page, "New to the shelf", "albums");
     if (offlineMode) {
       List<Models.Album> saved = offline.albums(server());
       List<Models.Artist> savedArtists = offline.artists(server());
       fillCards(recent, saved.subList(0, Math.min(16, saved.size())), false);
       fillCards(artists, savedArtists.subList(0, Math.min(16, savedArtists.size())), true);
+      List<Models.Genre> savedGenres = offline.genres(server());
+      fillGenreCards(genres, savedGenres.subList(0, Math.min(16, savedGenres.size())));
       fillCards(newest, saved.subList(0, Math.min(16, saved.size())), false);
       if (saved.isEmpty()) page.addView(emptyOffline(), 0);
       return;
     }
     Runnable retry = () -> show("home");
     int g = guard();
+    AtomicReference<List<Models.Album>> recentAlbums = new AtomicReference<>();
+    AtomicReference<List<Models.Genre>> allGenres = new AtomicReference<>();
+    Runnable renderGenres =
+        () -> {
+          if (recentAlbums.get() != null && allGenres.get() != null)
+            fillGenreCards(genres, GenreRules.home(recentAlbums.get(), allGenres.get(), 16));
+        };
     track(
         api.albums(
             server(),
             "recent",
-            16,
+            100,
             0,
-            ok(g, (List<Models.Album> x) -> fillCards(recent, x, false)),
-            homeFail(g, page, retry)));
+            ok(
+                g,
+                (List<Models.Album> x) -> {
+                  recentAlbums.set(x);
+                  fillCards(recent, x.subList(0, Math.min(16, x.size())), false);
+                  renderGenres.run();
+                }),
+            message -> {
+              runOnUiThread(
+                  () -> {
+                    if (g == generation) {
+                      recentAlbums.set(List.of());
+                      renderGenres.run();
+                    }
+                  });
+              homeFail(g, page, retry).accept(message);
+            }));
     track(
         api.artists(
             server(),
@@ -524,6 +570,16 @@ public final class MainActivity extends android.app.Activity
                     x = spread;
                   }
                   fillCards(artists, x, true);
+                }),
+            homeFail(g, page, retry)));
+    track(
+        api.genres(
+            server(),
+            ok(
+                g,
+                (List<Models.Genre> x) -> {
+                  allGenres.set(x);
+                  renderGenres.run();
                 }),
             homeFail(g, page, retry)));
     track(
@@ -593,7 +649,7 @@ public final class MainActivity extends android.app.Activity
             artist,
             store.reducedArtwork(),
             item -> {
-              detailReturnRoute = currentRoute;
+              detailBackStack.addLast(currentRoute);
               if (artist) showArtist(((Models.Artist) item).id);
               else showAlbum(((Models.Album) item).id);
             }));
@@ -602,13 +658,179 @@ public final class MainActivity extends android.app.Activity
     holder.addView(list, new LinearLayout.LayoutParams(-1, -1));
   }
 
+  private void fillGenreCards(LinearLayout holder, List<Models.Genre> genres) {
+    RecyclerView list = new RecyclerView(this);
+    list.setLayoutManager(new LinearLayoutManager(this, RecyclerView.HORIZONTAL, false));
+    list.setAdapter(
+        new Ui.GenreAdapter(
+            genres,
+            genre -> {
+              detailBackStack.addLast(currentRoute);
+              showGenre(genre.name, 0);
+            }));
+    list.setBackgroundColor(Color.TRANSPARENT);
+    holder.removeAllViews();
+    holder.addView(list, new LinearLayout.LayoutParams(-1, -1));
+  }
+
+  private void showGenres(int pageNumber) {
+    setScreen("genres");
+    cancelCalls();
+    content.removeAllViews();
+    ScrollView scroll = scroll();
+    LinearLayout page = page(true);
+    scroll.addView(page);
+    content.addView(scroll);
+    page.addView(
+        libraryHeading("Genres", offlineMode ? "Downloaded music" : "Alphabetical collection"),
+        new LinearLayout.LayoutParams(-1, Ui.dp(this, 94)));
+    ProgressBar loading = progress(page, "Opening the genre index...");
+    java.util.function.Consumer<List<Models.Genre>> render =
+        values -> {
+          page.removeView(loading);
+          List<Models.Genre> all = GenreRules.alphabetical(values);
+          int lastPage = Math.max(0, (all.size() - 1) / LIBRARY_PAGE_SIZE);
+          int selected = Math.max(0, Math.min(pageNumber, lastPage));
+          currentRoute = new Route("genres", null, selected);
+          int from = Math.min(all.size(), selected * LIBRARY_PAGE_SIZE);
+          int to = Math.min(all.size(), from + LIBRARY_PAGE_SIZE);
+          RecyclerView grid = grid();
+          grid.setAdapter(
+              new Ui.GenreAdapter(
+                  new ArrayList<>(all.subList(from, to)),
+                  genre -> {
+                    detailBackStack.addLast(currentRoute);
+                    showGenre(genre.name, 0);
+                  }));
+          page.addView(grid, new LinearLayout.LayoutParams(-1, Ui.dp(this, Ui.gridHeight(to - from))));
+          if (all.isEmpty() && offlineMode) page.addView(emptyOffline());
+          addOfflinePagination(page, selected, lastPage, this::showGenres);
+        };
+    if (offlineMode) {
+      render.accept(offline.genres(server()));
+      return;
+    }
+    currentRoute = new Route("genres", null, Math.max(0, pageNumber));
+    int g = guard();
+    track(api.genres(server(), ok(g, render), fail(g, page)));
+  }
+
+  private void showGenre(String name, int pageNumber) {
+    setScreen("genre");
+    if (detailBackStack.isEmpty()) detailBackStack.addLast(new Route("genres", null, 0));
+    int selected = Math.max(0, pageNumber);
+    currentRoute = new Route("genre", name, selected);
+    cancelCalls();
+    content.removeAllViews();
+    ScrollView scroll = scroll();
+    LinearLayout page = page(true);
+    scroll.addView(page);
+    content.addView(scroll);
+    page.addView(backButton(), new LinearLayout.LayoutParams(Ui.dp(this, 160), Ui.dp(this, 44)));
+    LinearLayout hero = new LinearLayout(this);
+    hero.setGravity(Gravity.CENTER_VERTICAL);
+    TextView circle = Ui.weighted(this, GenreRules.initials(name), 25, Ui.INK, 700);
+    circle.setGravity(Gravity.CENTER);
+    circle.setBackground(Ui.background(GenreRules.color(name), 42, this));
+    hero.addView(circle, new LinearLayout.LayoutParams(Ui.dp(this, 84), Ui.dp(this, 84)));
+    LinearLayout copy = column();
+    copy.setPadding(Ui.dp(this, 20), 0, 0, 0);
+    copy.addView(Ui.eyebrow(this, "Genre"), new LinearLayout.LayoutParams(-1, Ui.dp(this, 22)));
+    copy.addView(Ui.heading(this, name, 44), new LinearLayout.LayoutParams(-1, Ui.dp(this, 52)));
+    hero.addView(copy, new LinearLayout.LayoutParams(0, -1, 1));
+    page.addView(hero, new LinearLayout.LayoutParams(-1, Ui.dp(this, 104)));
+
+    page.addView(Ui.heading(this, "Albums", 28), sectionTitleParams());
+    ProgressBar albumLoading = progress(page, "Opening genre albums...");
+    RecyclerView albumGrid = grid();
+    page.addView(albumGrid, new LinearLayout.LayoutParams(-1, Ui.dp(this, Ui.gridHeight(0))));
+    page.addView(Ui.heading(this, "Songs", 28), sectionTitleParams());
+    ProgressBar songLoading = progress(page, "Opening genre songs...");
+    RecyclerView songs = list();
+    songs.setNestedScrollingEnabled(false);
+    page.addView(songs, new LinearLayout.LayoutParams(-1, 0));
+    LinearLayout controls = new LinearLayout(this);
+    controls.setGravity(Gravity.CENTER);
+    Button previous = Ui.button(this, "Previous", false), next = Ui.button(this, "Next", false);
+    TextView number = Ui.text(this, "Page " + (selected + 1), 12, Ui.MUTED);
+    number.setGravity(Gravity.CENTER);
+    setPaginationEnabled(previous, selected > 0);
+    setPaginationEnabled(next, false);
+    previous.setOnClickListener(v -> showGenre(name, selected - 1));
+    next.setOnClickListener(v -> showGenre(name, selected + 1));
+    controls.addView(previous, new LinearLayout.LayoutParams(Ui.dp(this, 118), Ui.dp(this, 46)));
+    controls.addView(number, new LinearLayout.LayoutParams(Ui.dp(this, 92), Ui.dp(this, 46)));
+    controls.addView(next, new LinearLayout.LayoutParams(Ui.dp(this, 105), Ui.dp(this, 46)));
+    page.addView(controls, new LinearLayout.LayoutParams(-1, Ui.dp(this, 74)));
+
+    boolean[] more = {false, false};
+    Runnable updateNext = () -> setPaginationEnabled(next, more[0] || more[1]);
+    java.util.function.Consumer<List<Models.Album>> renderAlbums =
+        values -> {
+          page.removeView(albumLoading);
+          more[0] = values.size() > LIBRARY_PAGE_SIZE;
+          int count = Math.min(LIBRARY_PAGE_SIZE, values.size());
+          albumGrid.setAdapter(
+              new Ui.CardAdapter<>(
+                  new ArrayList<>(values.subList(0, count)),
+                  images,
+                  api,
+                  server(),
+                  false,
+                  store.reducedArtwork(),
+                  album -> {
+                    detailBackStack.addLast(currentRoute);
+                    showAlbum(album.id);
+                  }));
+          setGridHeight(albumGrid, count);
+          updateNext.run();
+        };
+    java.util.function.Consumer<List<Models.Song>> renderSongs =
+        values -> {
+          page.removeView(songLoading);
+          more[1] = values.size() > LIBRARY_PAGE_SIZE;
+          int count = Math.min(LIBRARY_PAGE_SIZE, values.size());
+          List<Models.Song> visible = new ArrayList<>(values.subList(0, count));
+          songs.setAdapter(new Ui.SongAdapter(visible, this, null));
+          setSongListHeight(songs, count);
+          updateNext.run();
+        };
+    if (offlineMode) {
+      List<Models.Album> albums = offline.albumsByGenre(server(), name);
+      List<Models.Song> genreSongs = offline.songsByGenre(server(), name);
+      int albumFrom = Math.min(albums.size(), selected * LIBRARY_PAGE_SIZE);
+      int songFrom = Math.min(genreSongs.size(), selected * LIBRARY_PAGE_SIZE);
+      renderAlbums.accept(
+          albums.subList(albumFrom, Math.min(albums.size(), albumFrom + LIBRARY_PAGE_SIZE + 1)));
+      renderSongs.accept(
+          genreSongs.subList(songFrom, Math.min(genreSongs.size(), songFrom + LIBRARY_PAGE_SIZE + 1)));
+      return;
+    }
+    int g = guard();
+    track(
+        api.albumsByGenre(
+            server(),
+            name,
+            LIBRARY_PAGE_SIZE + 1,
+            selected * LIBRARY_PAGE_SIZE,
+            ok(g, renderAlbums),
+            fail(g, page)));
+    track(
+        api.songsByGenre(
+            server(),
+            name,
+            LIBRARY_PAGE_SIZE + 1,
+            selected * LIBRARY_PAGE_SIZE,
+            ok(g, renderSongs),
+            fail(g, page)));
+  }
+
   private void showArtists(int pageNumber) {
     if (offlineMode) {
       showOfflineArtists(pageNumber);
       return;
     }
-    screen = "artists";
-    updateTopNav();
+    setScreen("artists");
     int requestedPage = Math.max(0, pageNumber);
     currentRoute = new Route("artists", null, requestedPage);
     cancelCalls();
@@ -662,7 +884,7 @@ public final class MainActivity extends android.app.Activity
                           true,
                           store.reducedArtwork(),
                           a -> {
-                            detailReturnRoute = currentRoute;
+                            detailBackStack.addLast(currentRoute);
                             showArtist(a.id);
                           });
                   grid.setAdapter(adapter);
@@ -731,8 +953,7 @@ public final class MainActivity extends android.app.Activity
       showOfflineAlbums(pageNumber);
       return;
     }
-    screen = "albums";
-    updateTopNav();
+    setScreen("albums");
     currentRoute = new Route("albums", null, pageNumber);
     cancelCalls();
     content.removeAllViews();
@@ -786,7 +1007,7 @@ public final class MainActivity extends android.app.Activity
                           false,
                           store.reducedArtwork(),
                           a -> {
-                            detailReturnRoute = currentRoute;
+                            detailBackStack.addLast(currentRoute);
                             showAlbum(a.id);
                           }));
                   setGridHeight(grid, visibleCount);
@@ -811,8 +1032,7 @@ public final class MainActivity extends android.app.Activity
   }
 
   private void showOfflineArtists(int pageNumber) {
-    screen = "artists";
-    updateTopNav();
+    setScreen("artists");
     cancelCalls();
     content.removeAllViews();
     List<Models.Artist> all = offline.artists(server());
@@ -838,7 +1058,7 @@ public final class MainActivity extends android.app.Activity
             true,
             store.reducedArtwork(),
             a -> {
-              detailReturnRoute = currentRoute;
+              detailBackStack.addLast(currentRoute);
               showArtist(a.id);
             }));
     page.addView(grid, new LinearLayout.LayoutParams(-1, Ui.dp(this, Ui.gridHeight(to - from))));
@@ -847,8 +1067,7 @@ public final class MainActivity extends android.app.Activity
   }
 
   private void showOfflineAlbums(int pageNumber) {
-    screen = "albums";
-    updateTopNav();
+    setScreen("albums");
     cancelCalls();
     content.removeAllViews();
     List<Models.Album> all = offline.albums(server());
@@ -874,7 +1093,7 @@ public final class MainActivity extends android.app.Activity
             false,
             store.reducedArtwork(),
             a -> {
-              detailReturnRoute = currentRoute;
+              detailBackStack.addLast(currentRoute);
               showAlbum(a.id);
             }));
     page.addView(grid, new LinearLayout.LayoutParams(-1, Ui.dp(this, Ui.gridHeight(to - from))));
@@ -986,6 +1205,23 @@ public final class MainActivity extends android.app.Activity
       return;
     }
     int g = guard();
+    Subsonic.SearchResult[] direct = {null};
+    AtomicReference<List<Models.Genre>> matchedGenres = new AtomicReference<>(List.of());
+    LinkedHashMap<String, List<Models.Album>> albumsByGenre = new LinkedHashMap<>();
+    LinkedHashMap<String, List<Models.Song>> songsByGenre = new LinkedHashMap<>();
+    Runnable render =
+        () -> {
+          if (direct[0] != null) {
+            ArrayList<Models.Album> genreAlbums = new ArrayList<>();
+            ArrayList<Models.Song> genreSongs = new ArrayList<>();
+            for (Models.Genre genre : matchedGenres.get()) {
+              genreAlbums.addAll(albumsByGenre.getOrDefault(genre.name, List.of()));
+              genreSongs.addAll(songsByGenre.getOrDefault(genre.name, List.of()));
+            }
+            renderSearchResults(
+                body, GenreRules.mergeSearch(direct[0], genreAlbums, genreSongs));
+          }
+        };
     track(
         api.search(
             server(),
@@ -995,38 +1231,8 @@ public final class MainActivity extends android.app.Activity
             ok(
                 g,
                 (Subsonic.SearchResult r) -> {
-                  body.removeAllViews();
-                  if (r.artists().isEmpty() && r.albums().isEmpty() && r.songs().isEmpty()) {
-                    LinearLayout empty = column();
-                    empty.setGravity(Gravity.CENTER);
-                    TextView h = Ui.heading(this, "No matches", 28);
-                    h.setGravity(Gravity.CENTER);
-                    empty.addView(h, new LinearLayout.LayoutParams(-1, Ui.dp(this, 45)));
-                    TextView p =
-                        Ui.text(this, "Try a different title, artist, or album.", 14, Ui.MUTED);
-                    p.setGravity(Gravity.CENTER);
-                    empty.addView(p);
-                    body.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1));
-                    return;
-                  }
-                  ScrollView scroll = scroll();
-                  LinearLayout results = column();
-                  results.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 80));
-                  scroll.addView(results);
-                  if (!r.artists().isEmpty()) resultCards(results, "Artists", r.artists(), true);
-                  if (!r.albums().isEmpty()) resultCards(results, "Albums", r.albums(), false);
-                  if (!r.songs().isEmpty()) {
-                    results.addView(
-                        Ui.heading(this, "Songs", 28),
-                        new LinearLayout.LayoutParams(-1, Ui.dp(this, 40)));
-                    RecyclerView songs = list();
-                    songs.setNestedScrollingEnabled(false);
-                    songs.setAdapter(new Ui.SongAdapter(r.songs(), this, null));
-                    results.addView(
-                        songs,
-                         new LinearLayout.LayoutParams(-1, Ui.songListHeight(this, r.songs().size())));
-                  }
-                  body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+                  direct[0] = r;
+                  render.run();
                 }),
             message ->
                 runOnUiThread(
@@ -1036,6 +1242,43 @@ public final class MainActivity extends android.app.Activity
                         body.addView(errorPanel(message, () -> searchNow(body, query)));
                       }
                     })));
+    track(
+        api.genres(
+            server(),
+            ok(
+                g,
+                (List<Models.Genre> genres) -> {
+                  matchedGenres.set(GenreRules.matches(genres, query, 5));
+                  for (Models.Genre genre : matchedGenres.get()) {
+                    track(
+                        api.albumsByGenre(
+                            server(),
+                            genre.name,
+                            30,
+                            0,
+                            ok(
+                                g,
+                                (List<Models.Album> albums) -> {
+                                  albumsByGenre.put(genre.name, albums);
+                                  render.run();
+                                }),
+                            ignored -> {}));
+                    track(
+                        api.songsByGenre(
+                            server(),
+                            genre.name,
+                            30,
+                            0,
+                            ok(
+                                g,
+                                (List<Models.Song> songs) -> {
+                                  songsByGenre.put(genre.name, songs);
+                                  render.run();
+                                }),
+                            ignored -> {}));
+                  }
+                }),
+            ignored -> {}));
   }
 
   private void renderSearchResults(LinearLayout body, Subsonic.SearchResult r) {
@@ -1082,7 +1325,7 @@ public final class MainActivity extends android.app.Activity
             artist,
             store.reducedArtwork(),
             x -> {
-              detailReturnRoute = currentRoute;
+              detailBackStack.addLast(currentRoute);
               if (artist) showArtist(((Models.Artist) x).id);
               else showAlbum(((Models.Album) x).id);
             }));
@@ -1094,9 +1337,8 @@ public final class MainActivity extends android.app.Activity
       showOfflineArtist(id);
       return;
     }
-    screen = "artist";
-    updateTopNav();
-    if (detailReturnRoute == null) detailReturnRoute = new Route("artists", null, 0);
+    setScreen("artist");
+    if (detailBackStack.isEmpty()) detailBackStack.addLast(new Route("artists", null, 0));
     currentRoute = new Route("artist", id, 0);
     cancelCalls();
     content.removeAllViews();
@@ -1144,7 +1386,7 @@ public final class MainActivity extends android.app.Activity
                             false,
                             store.reducedArtwork(),
                             a -> {
-                              detailReturnRoute = currentRoute;
+                              detailBackStack.addLast(currentRoute);
                               showAlbum(a.id);
                             }));
                     page.addView(
@@ -1166,7 +1408,7 @@ public final class MainActivity extends android.app.Activity
                           false,
                           store.reducedArtwork(),
                           a -> {
-                            detailReturnRoute = currentRoute;
+                            detailBackStack.addLast(currentRoute);
                             showAlbum(a.id);
                           });
                   appears.setAdapter(appearanceAdapter);
@@ -1229,9 +1471,8 @@ public final class MainActivity extends android.app.Activity
   }
 
   private void showOfflineArtist(String id) {
-    screen = "artist";
-    updateTopNav();
-    if (detailReturnRoute == null) detailReturnRoute = new Route("artists", null, 0);
+    setScreen("artist");
+    if (detailBackStack.isEmpty()) detailBackStack.addLast(new Route("artists", null, 0));
     currentRoute = new Route("artist", id, 0);
     cancelCalls();
     content.removeAllViews();
@@ -1265,7 +1506,7 @@ public final class MainActivity extends android.app.Activity
             false,
             store.reducedArtwork(),
             a -> {
-              detailReturnRoute = currentRoute;
+              detailBackStack.addLast(currentRoute);
               showAlbum(a.id);
             }));
     page.addView(
@@ -1356,6 +1597,7 @@ public final class MainActivity extends android.app.Activity
       o.put("artistId", song.artistId);
       o.put("coverArt", song.coverArt);
       o.put("year", song.year);
+      o.put("genre", song.genre);
     } catch (org.json.JSONException ignored) {
     }
     return o;
@@ -1375,9 +1617,8 @@ public final class MainActivity extends android.app.Activity
   }
 
   private void showAlbum(String id) {
-    screen = "album";
-    updateTopNav();
-    if (detailReturnRoute == null) detailReturnRoute = new Route("albums", null, 0);
+    setScreen("album");
+    if (detailBackStack.isEmpty()) detailBackStack.addLast(new Route("albums", null, 0));
     currentRoute = new Route("album", id, 0);
     cancelCalls();
     content.removeAllViews();
@@ -1436,7 +1677,7 @@ public final class MainActivity extends android.app.Activity
     artist.setOnClickListener(
         v -> {
           if (!album.artistId.isEmpty()) {
-            detailReturnRoute = currentRoute;
+            detailBackStack.addLast(currentRoute);
             showArtist(album.artistId);
           }
         });
@@ -1635,7 +1876,7 @@ public final class MainActivity extends android.app.Activity
     artist.setOnClickListener(
         v -> {
           if (!song.artistId.isEmpty()) {
-            detailReturnRoute = new Route("now", null, 0);
+            detailBackStack.addLast(new Route("now", null, 0));
             showArtist(song.artistId);
           }
         });
@@ -1647,7 +1888,7 @@ public final class MainActivity extends android.app.Activity
     album.setOnClickListener(
         v -> {
           if (!song.albumId.isEmpty()) {
-            detailReturnRoute = new Route("now", null, 0);
+            detailBackStack.addLast(new Route("now", null, 0));
             showAlbum(song.albumId);
           }
         });
@@ -1680,6 +1921,8 @@ public final class MainActivity extends android.app.Activity
     controls.addView(times);
     LinearLayout transport = new LinearLayout(this);
     transport.setGravity(Gravity.CENTER);
+    nowRepeat = repeatButton();
+    transport.addView(nowRepeat, new LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52)));
     ImageButton previous = Ui.icon(this, R.drawable.ic_skip_back, "Previous track");
     previous.setEnabled(queue.index() > 0 || player.position() >= 5000);
     previous.setAlpha(previous.isEnabled() ? 1f : .25f);
@@ -1717,8 +1960,7 @@ public final class MainActivity extends android.app.Activity
 
   private void openQueue() {
     queuePanel.removeAllViews();
-    LinearLayout head = new LinearLayout(this);
-    head.setGravity(Gravity.CENTER_VERTICAL);
+    FrameLayout head = new FrameLayout(this);
     LinearLayout heading = column();
     heading.addView(
         Ui.eyebrow(this, "Up next"), new LinearLayout.LayoutParams(-1, Ui.dp(this, 21)));
@@ -1726,10 +1968,21 @@ public final class MainActivity extends android.app.Activity
         Ui.text(
             this, queue.upcoming() + (queue.upcoming() == 1 ? " track" : " tracks"), 11, Ui.QUIET),
         new LinearLayout.LayoutParams(-1, Ui.dp(this, 18)));
-    head.addView(heading, new LinearLayout.LayoutParams(0, Ui.dp(this, 49), 1));
+    head.addView(
+        heading,
+        new FrameLayout.LayoutParams(
+            Ui.dp(this, 180), Ui.dp(this, 49), Gravity.START | Gravity.CENTER_VERTICAL));
+    queueRepeat = repeatButton();
+    head.addView(
+        queueRepeat,
+        new FrameLayout.LayoutParams(
+            Ui.dp(this, 44), Ui.dp(this, 44), Gravity.CENTER));
     ImageButton close = Ui.icon(this, R.drawable.ic_chevron_right, "Close queue");
     close.setOnClickListener(v -> drawer.closeDrawer(Gravity.RIGHT));
-    head.addView(close, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
+    head.addView(
+        close,
+        new FrameLayout.LayoutParams(
+            Ui.dp(this, 44), Ui.dp(this, 44), Gravity.END | Gravity.CENTER_VERTICAL));
     queuePanel.addView(head, new LinearLayout.LayoutParams(-1, Ui.dp(this, 62)));
     if (queue.current() != null)
       queuePanel.addView(
@@ -2103,6 +2356,27 @@ public final class MainActivity extends android.app.Activity
         pass = input("Password");
     url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
     pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    pass.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 44), 0);
+    FrameLayout passwordControl = new FrameLayout(this);
+    passwordControl.addView(pass, new FrameLayout.LayoutParams(-1, -1));
+    ImageButton passwordVisibility = Ui.icon(this, R.drawable.ic_eye, "Show password");
+    passwordVisibility.setPadding(
+        Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
+    FrameLayout.LayoutParams visibilityParams =
+        new FrameLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40), Gravity.END);
+    passwordControl.addView(passwordVisibility, visibilityParams);
+    boolean[] passwordVisible = {false};
+    passwordVisibility.setOnClickListener(
+        v -> {
+          passwordVisible[0] = !passwordVisible[0];
+          pass.setTransformationMethod(
+              passwordVisible[0] ? null : PasswordTransformationMethod.getInstance());
+          passwordVisibility.setImageResource(
+              passwordVisible[0] ? R.drawable.ic_eye_off : R.drawable.ic_eye);
+          passwordVisibility.setContentDescription(
+              passwordVisible[0] ? "Hide password" : "Show password");
+          pass.setSelection(pass.length());
+        });
     Spinner bitrate = new Spinner(this);
     bitrate.setBackground(Ui.background(Color.rgb(16, 16, 14), 6, Color.rgb(59, 58, 52), 1, this));
     bitrate.setAdapter(
@@ -2137,7 +2411,7 @@ public final class MainActivity extends android.app.Activity
     credentials.addView(field("Username", user), new LinearLayout.LayoutParams(0, -1, 1));
     LinearLayout.LayoutParams passp = new LinearLayout.LayoutParams(0, -1, 1);
     passp.leftMargin = Ui.dp(this, 14);
-    credentials.addView(field("Password", pass), passp);
+    credentials.addView(field("Password", passwordControl), passp);
     host.addView(credentials, new LinearLayout.LayoutParams(-1, Ui.dp(this, 57)));
     LinearLayout bitrateField = column();
     bitrateField.addView(
@@ -2360,8 +2634,9 @@ public final class MainActivity extends android.app.Activity
     back.setOnClickListener(
         v -> {
           Route destination =
-              detailReturnRoute == null ? new Route("home", null, 0) : detailReturnRoute;
-          detailReturnRoute = null;
+              detailBackStack.isEmpty()
+                  ? new Route("home", null, 0)
+                  : detailBackStack.removeLast();
           navigate(destination);
         });
     return back;
@@ -2633,7 +2908,6 @@ public final class MainActivity extends android.app.Activity
     Route destination = nowReturnRoute == null ? new Route("home", null, 0) : nowReturnRoute;
     nowReturnRoute = null;
     navigate(destination);
-    buildMini();
   }
 
   private void navigate(Route route) {
@@ -2641,6 +2915,8 @@ public final class MainActivity extends android.app.Activity
       case "search" -> show("search");
       case "artists" -> showArtists(route.page());
       case "albums" -> showAlbums(route.page());
+      case "genres" -> showGenres(route.page());
+      case "genre" -> showGenre(route.id(), route.page());
       case "artist" -> showArtist(route.id());
       case "album" -> showAlbum(route.id());
       case "settings" -> show("settings");
@@ -2757,15 +3033,18 @@ public final class MainActivity extends android.app.Activity
         () -> {
           if (!bound) return;
           Models.Song current = queue.current();
-          if (screen.equals("now") && current != null && !current.id.equals(nowSongId)) {
-            showNowPlaying();
-            return;
-          }
+          String currentId = current == null ? null : current.id;
+          boolean currentChanged =
+              screen.equals("now")
+                  && (currentId == null ? nowSongId != null : !currentId.equals(nowSongId));
+          boolean queueOpen = drawer != null && drawer.isDrawerOpen(Gravity.RIGHT);
+          if (currentChanged) showNowPlaying();
           if (mini != null && (miniTitle == null || mini.getChildCount() == 0)) buildMini();
           refreshPlayerViews();
           refreshSongLists(content);
           long revision = queue.revision();
-          if (queueAdapter != null && revision != boundQueueRevision) {
+          if (queueOpen && currentChanged) openQueue();
+          else if (queueAdapter != null && revision != boundQueueRevision) {
             boundQueueRevision = revision;
             queueAdapter.notifyDataSetChanged();
           }
@@ -2789,13 +3068,14 @@ public final class MainActivity extends android.app.Activity
 
   private void refreshPlayerViews() {
     Models.Song s = queue.current();
+    refreshMiniVisibility();
     if (s == null) {
-      if (mini != null) mini.setVisibility(View.GONE);
       return;
     }
+    refreshRepeatButton(nowRepeat);
+    refreshRepeatButton(queueRepeat);
     int position = player.position();
     if (mini != null && miniTitle != null) {
-      mini.setVisibility(screen.equals("now") ? View.GONE : View.VISIBLE);
       miniTitle.setText(s.title);
       miniArtist.setText(s.artist == null || s.artist.isEmpty() ? "Unknown artist" : s.artist);
       boolean loading = player.loading();
@@ -2821,6 +3101,27 @@ public final class MainActivity extends android.app.Activity
       nowPlay.setContentDescription(player.playing() ? "Pause" : "Play");
     }
     refreshPlayerProgress();
+  }
+
+  private ImageButton repeatButton() {
+    ImageButton button = Ui.icon(this, R.drawable.ic_repeat, "Enable repeat");
+    button.setOnClickListener(v -> player.toggleRepeat());
+    refreshRepeatButton(button);
+    return button;
+  }
+
+  private void refreshRepeatButton(ImageButton button) {
+    if (button == null || player == null) return;
+    boolean enabled = player.repeatEnabled();
+    button.setColorFilter(enabled ? Ui.GOLD : Ui.INK);
+    button.setBackground(
+        Ui.ripple(
+            this,
+            Color.TRANSPARENT,
+            24,
+            enabled ? Ui.GOLD : Color.TRANSPARENT));
+    button.setContentDescription(enabled ? "Disable repeat" : "Enable repeat");
+    button.setActivated(enabled);
   }
 
   private void requestToggle(View ignored) {
@@ -2914,10 +3215,9 @@ public final class MainActivity extends android.app.Activity
       dismissNowPlaying();
       return;
     }
-    if (screen.equals("artist") || screen.equals("album")) {
+    if (screen.equals("artist") || screen.equals("album") || screen.equals("genre")) {
       Route destination =
-          detailReturnRoute == null ? new Route("home", null, 0) : detailReturnRoute;
-      detailReturnRoute = null;
+          detailBackStack.isEmpty() ? new Route("home", null, 0) : detailBackStack.removeLast();
       navigate(destination);
       return;
     }

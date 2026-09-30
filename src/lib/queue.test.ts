@@ -82,4 +82,32 @@ describe('queueReducer', () => {
     expect(next.songs[0].id).toBe('6')
     expect(next.songs[next.index].id).toBe('26')
   })
+
+  it('moves a completed track to the end without changing the current boundary', () => {
+    const state: QueueState = { songs, index: 1 }
+    const repeated = queueReducer(state, { type: 'repeat' })
+
+    expect(repeated.songs.map((song) => song.id)).toEqual(['one', 'three', 'four', 'two'])
+    expect(repeated.index).toBe(1)
+    expect(repeated.songs[repeated.index].id).toBe('three')
+  })
+
+  it('cycles a one-song queue without duplicating it', () => {
+    const state: QueueState = { songs: [songs[0]], index: 0 }
+    const repeated = queueReducer(state, { type: 'repeat' })
+
+    expect(repeated).toEqual(state)
+    expect(repeated).not.toBe(state)
+  })
+
+  it('cycles a full upcoming queue without exceeding its limit', () => {
+    const fullQueue = Array.from({ length: MAX_UPCOMING_TRACKS + 1 }, (_, index) => ({ id: String(index), title: `Song ${index}` }))
+    const state: QueueState = { songs: fullQueue, index: 0 }
+    const repeated = queueReducer(state, { type: 'repeat' })
+
+    expect(repeated.songs).toHaveLength(fullQueue.length)
+    expect(repeated.songs[0].id).toBe('1')
+    expect(repeated.songs.at(-1)?.id).toBe('0')
+    expect(repeated.songs.length - repeated.index - 1).toBe(MAX_UPCOMING_TRACKS)
+  })
 })

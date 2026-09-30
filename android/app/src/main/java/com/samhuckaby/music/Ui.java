@@ -66,6 +66,10 @@ final class Ui {
     return designPx * scale;
   }
 
+  static boolean miniPlayerVisible(String screen, boolean hasCurrentSong) {
+    return hasCurrentSong && !"now".equals(screen);
+  }
+
   static Typeface sans(Context c, int weight) {
     return Typeface.create(c.getResources().getFont(R.font.dm_sans), weight, false);
   }
@@ -389,6 +393,79 @@ final class Ui {
       art = a;
       title = t;
       sub = s;
+      this.grid = grid;
+    }
+  }
+
+  static final class GenreAdapter extends RecyclerView.Adapter<GenreHolder> {
+    private final List<Models.Genre> genres;
+    private final CardClick<Models.Genre> click;
+
+    GenreAdapter(List<Models.Genre> genres, CardClick<Models.Genre> click) {
+      this.genres = genres;
+      this.click = click;
+    }
+
+    public GenreHolder onCreateViewHolder(ViewGroup parent, int type) {
+      Context c = parent.getContext();
+      boolean grid =
+          ((RecyclerView) parent).getLayoutManager()
+              instanceof androidx.recyclerview.widget.GridLayoutManager;
+      LinearLayout box = new LinearLayout(c);
+      box.setOrientation(LinearLayout.VERTICAL);
+      box.setPadding(0, 0, dp(c, 13), 0);
+      box.setLayoutParams(new RecyclerView.LayoutParams(dp(c, 129), dp(c, 160)));
+      TextView circle = weighted(c, "", 30, INK, 700);
+      circle.setGravity(Gravity.CENTER);
+      box.addView(circle, new LinearLayout.LayoutParams(dp(c, 116), dp(c, 116)));
+      TextView title = weighted(c, "", 14, INK, 600);
+      title.setSingleLine();
+      title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+      LinearLayout.LayoutParams titleParams =
+          new LinearLayout.LayoutParams(dp(c, 116), dp(c, 17));
+      titleParams.topMargin = dp(c, 11);
+      box.addView(title, titleParams);
+      TextView sub = text(c, "", 12, MUTED);
+      sub.setSingleLine();
+      box.addView(sub, new LinearLayout.LayoutParams(dp(c, 116), dp(c, 16)));
+      return new GenreHolder(box, circle, title, sub, grid);
+    }
+
+    public void onBindViewHolder(GenreHolder holder, int position) {
+      Models.Genre genre = genres.get(position);
+      holder.circle.setText(GenreRules.initials(genre.name));
+      holder.circle.setTextSize(
+          TypedValue.COMPLEX_UNIT_PX,
+          px(GenreRules.initials(genre.name).length() > 4 ? 20 : 30));
+      GradientDrawable background = background(GenreRules.color(genre.name), 58, holder.itemView.getContext());
+      holder.circle.setBackground(background);
+      holder.circle.setElevation(dp(holder.itemView.getContext(), 8));
+      holder.title.setText(genre.name);
+      holder.sub.setText(genre.albumCount + (genre.albumCount == 1 ? " album" : " albums"));
+      holder.itemView.setContentDescription(genre.name + ", " + holder.sub.getText());
+      holder.itemView.setOnClickListener(v -> click.click(genre));
+      if (holder.grid) {
+        int rows = (genres.size() + 6) / 7, row = position / 7;
+        holder.itemView.getLayoutParams().height =
+            dp(holder.itemView.getContext(), row < rows - 1 ? 180 : 160);
+        holder.itemView.requestLayout();
+      }
+    }
+
+    public int getItemCount() {
+      return genres.size();
+    }
+  }
+
+  static final class GenreHolder extends RecyclerView.ViewHolder {
+    final TextView circle, title, sub;
+    final boolean grid;
+
+    GenreHolder(View item, TextView circle, TextView title, TextView sub, boolean grid) {
+      super(item);
+      this.circle = circle;
+      this.title = title;
+      this.sub = sub;
       this.grid = grid;
     }
   }

@@ -26,6 +26,7 @@ interface PlayerContextValue {
   currentTime: number
   duration: number
   error: string | null
+  repeatEnabled: boolean
   playQueue: (songs: Song[], startIndex?: number) => void
   addToQueue: (song: Song) => void
   playQueueIndex: (index: number) => void
@@ -35,6 +36,7 @@ interface PlayerContextValue {
   next: () => void
   previous: () => void
   seek: (time: number) => void
+  toggleRepeat: () => void
 }
 
 interface QueuePlayerContextValue {
@@ -42,6 +44,8 @@ interface QueuePlayerContextValue {
   queue: Song[]
   queueIndex: number
   playing: boolean
+  repeatEnabled: boolean
+  toggleRepeat: () => void
   dispatch: Dispatch<QueueAction>
 }
 
@@ -59,6 +63,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const [repeatEnabled, setRepeatEnabled] = useState(false)
   const current = queue[queueIndex] ?? null
 
   const next = () => dispatchQueue({ type: 'next' })
@@ -76,10 +81,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       scrobbledRef.current = true
       void subsonic.scrobble(activeServer, current.id, true).catch(() => undefined)
     }
-  })
-
-  const onAudioEnded = useEffectEvent(() => {
-    dispatchQueue({ type: 'next' })
   })
 
   const onAudioDuration = useEffectEvent((audio: HTMLAudioElement) => {
@@ -111,6 +112,29 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (audio.src !== expectedUrl || (reason instanceof DOMException && reason.name === 'AbortError')) return
     if (reason instanceof DOMException && reason.name === 'NotSupportedError' && retryAsMp3(audio)) return
     failPlayback()
+  })
+
+  const onAudioEnded = useEffectEvent(() => {
+    if (!repeatEnabled) {
+      dispatchQueue({ type: 'next' })
+      return
+    }
+
+    const nextCurrent = queue[queueIndex + 1] ?? current
+    dispatchQueue({ type: 'repeat' })
+    if (nextCurrent !== current) return
+
+    const audio = audioRef.current
+    if (!audio || !current) return
+    scrobbledRef.current = false
+    setCurrentTime(0)
+    setDuration(resolveDuration(audio.duration, current.duration))
+    setError(null)
+    setLoading(true)
+    audio.currentTime = 0
+    if (activeServer) void subsonic.scrobble(activeServer, current.id, false).catch(() => undefined)
+    const expectedUrl = audio.src
+    void audio.play().catch((reason: unknown) => handlePlayRejection(audio, expectedUrl, reason))
   })
 
   const onAudioError = useEffectEvent((audio: HTMLAudioElement) => {
@@ -223,14 +247,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const seek = (time: number) => {
     if (audioRef.current) audioRef.current.currentTime = time
   }
+  const toggleRepeat = () => setRepeatEnabled((enabled) => !enabled)
 
   const queuePlayerValue = useMemo(() => ({
     current,
     queue,
     queueIndex,
     playing,
+    repeatEnabled,
+    toggleRepeat,
     dispatch: dispatchQueue,
-  }), [current, queue, queueIndex, playing])
+  }), [current, queue, queueIndex, playing, repeatEnabled])
 
   return (
     <QueuePlayerContext.Provider value={queuePlayerValue}>
@@ -244,6 +271,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           currentTime,
           duration,
           error,
+          repeatEnabled,
           playQueue,
           addToQueue,
           playQueueIndex,
@@ -253,6 +281,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           next,
           previous,
           seek,
+          toggleRepeat,
         }}
       >
         {children}

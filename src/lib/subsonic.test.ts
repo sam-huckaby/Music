@@ -61,6 +61,51 @@ describe('Subsonic client', () => {
     })
   })
 
+  it('requests and normalizes genres, genre albums, and genre songs', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        'subsonic-response': { status: 'ok', version: '1.16.1', genres: { genre: { value: 'R&B / Soul', albumCount: 3, songCount: 30 } } },
+      })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        'subsonic-response': { status: 'ok', version: '1.16.1', albumList2: { album: { id: 'album-1', name: 'Soul Album' } } },
+      })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        'subsonic-response': { status: 'ok', version: '1.16.1', songsByGenre: { song: { id: 'song-1', title: 'Soul Song' } } },
+      })))
+
+    await expect(subsonic.getGenres(server)).resolves.toEqual([{ value: 'R&B / Soul', albumCount: 3, songCount: 30 }])
+    await expect(subsonic.getAlbumList2(server, 'byGenre', 40, 80, 'R&B / Soul')).resolves.toEqual([{ id: 'album-1', name: 'Soul Album' }])
+    await expect(subsonic.getSongsByGenre(server, 'R&B / Soul', 50, 100)).resolves.toEqual([{ id: 'song-1', title: 'Soul Song' }])
+
+    const albumUrl = new URL(String(fetchMock.mock.calls[1][0]))
+    expect(albumUrl.pathname).toBe('/rest/getAlbumList2.view')
+    expect(albumUrl.searchParams.get('type')).toBe('byGenre')
+    expect(albumUrl.searchParams.get('genre')).toBe('R&B / Soul')
+    expect(albumUrl.searchParams.get('size')).toBe('40')
+    expect(albumUrl.searchParams.get('offset')).toBe('80')
+    const songUrl = new URL(String(fetchMock.mock.calls[2][0]))
+    expect(songUrl.pathname).toBe('/rest/getSongsByGenre.view')
+    expect(songUrl.searchParams.get('genre')).toBe('R&B / Soul')
+    expect(songUrl.searchParams.get('count')).toBe('50')
+    expect(songUrl.searchParams.get('offset')).toBe('100')
+  })
+
+  it('keeps direct search results when genre augmentation fails', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        'subsonic-response': { status: 'ok', version: '1.16.1', searchResult3: { album: [{ id: 'direct', name: 'Rock' }] } },
+      })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        'subsonic-response': { status: 'failed', version: '1.16.1', error: { code: 0, message: 'Genres unavailable' } },
+      })))
+
+    await expect(subsonic.searchWithGenres(server, 'rock')).resolves.toEqual({
+      artist: [],
+      album: [{ id: 'direct', name: 'Rock' }],
+      song: [],
+    })
+  })
+
   it('surfaces Subsonic error messages', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
       'subsonic-response': {

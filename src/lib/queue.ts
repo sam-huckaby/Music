@@ -13,6 +13,7 @@ export type QueueAction =
   | { type: 'append'; song: Song }
   | { type: 'select'; index: number }
   | { type: 'next' }
+  | { type: 'repeat' }
   | { type: 'previous' }
   | { type: 'remove'; index: number }
   | { type: 'move'; index: number; direction: -1 | 1 }
@@ -44,6 +45,13 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
     }
     case 'next':
       return state.index + 1 < state.songs.length ? advanceTo(state, state.index + 1) : state
+    case 'repeat': {
+      if (state.index < 0 || state.index >= state.songs.length) return state
+      const songs = [...state.songs]
+      const [completed] = songs.splice(state.index, 1)
+      songs.push(completed)
+      return { songs, index: state.index }
+    }
     case 'previous':
       return state.index > 0 ? { ...state, index: state.index - 1 } : state
     case 'remove': {
