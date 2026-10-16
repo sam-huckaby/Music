@@ -168,7 +168,7 @@ public final class PlaybackService extends Service implements MusicPlayer.Listen
 
   void next() {
     if (queue.current() == null) return;
-    if (queue.nextSong() != null) ensureForeground();
+    if (player.repeatEnabled() || queue.nextSong() != null) ensureForeground();
     player.next();
   }
 
@@ -212,6 +212,14 @@ public final class PlaybackService extends Service implements MusicPlayer.Listen
 
   void toggleRepeat() {
     player.toggleRepeat();
+  }
+
+  boolean shuffleEnabled() {
+    return player.shuffleEnabled();
+  }
+
+  void toggleShuffle() {
+    player.toggleShuffle();
   }
 
   private void resume() {

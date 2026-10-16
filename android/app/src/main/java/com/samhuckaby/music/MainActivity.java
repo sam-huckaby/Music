@@ -45,6 +45,7 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Spinner;
+import android.widget.TextClock;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.core.content.ContextCompat;
@@ -85,7 +86,16 @@ public final class MainActivity extends android.app.Activity
   private final ArrayList<Subsonic.Call> calls = new ArrayList<>();
   private TextView miniTitle, miniArtist, nowTime, nowRemaining, nowError, topSearchLabel;
   private ImageView miniArt, topSearchIcon;
-  private ImageButton miniPlay, nowPlay, miniPrevious, miniNext, nowRepeat, queueRepeat, topSettings;
+  private ImageButton
+      miniPlay,
+      nowPlay,
+      miniPrevious,
+      miniNext,
+      nowRepeat,
+      nowShuffle,
+      queueRepeat,
+      queueShuffle,
+      topSettings;
   private ProgressBar miniLoading, nowLoading;
   private SeekBar nowSeek;
   private View miniProgress, topSearch;
@@ -97,8 +107,8 @@ public final class MainActivity extends android.app.Activity
   private final Runnable pendingToggle = this::runPendingToggle;
   private RecyclerView queueList;
   private Ui.QueueAdapter queueAdapter;
-  private String screen = "home", nowSongId, miniArtworkIdentity;
-  private long boundQueueRevision = -1;
+  private String screen = "home", miniArtworkIdentity;
+  private long boundQueueRevision = -1, nowOccurrence = -1;
   private Route currentRoute = new Route("home", null, 0),
       nowReturnRoute,
       restoredRoute;
@@ -1806,7 +1816,7 @@ public final class MainActivity extends android.app.Activity
     content.removeAllViews();
     mini.setVisibility(View.GONE);
     Models.Song song = queue.current();
-    nowSongId = song == null ? null : song.id;
+    nowOccurrence = queue.currentOccurrence();
     if (song == null) {
       LinearLayout empty = column();
       empty.setGravity(Gravity.CENTER);
@@ -1828,6 +1838,8 @@ public final class MainActivity extends android.app.Activity
       content.addView(empty, new FrameLayout.LayoutParams(-1, -1));
       return;
     }
+    FrameLayout stage = new FrameLayout(this);
+    content.addView(stage, new FrameLayout.LayoutParams(-1, -1));
     LinearLayout page = new LinearLayout(this);
     page.setGravity(Gravity.CENTER_VERTICAL);
     page.setPadding(Ui.dp(this, 48), Ui.dp(this, 26), Ui.dp(this, 54), Ui.dp(this, 26));
@@ -1837,7 +1849,7 @@ public final class MainActivity extends android.app.Activity
     glow.setGradientRadius(Ui.px(340));
     glow.setColors(new int[] {Color.argb(43, 156, 103, 43), Ui.BG});
     page.setBackground(glow);
-    content.addView(page);
+    stage.addView(page, new FrameLayout.LayoutParams(-1, -1));
     FrameLayout artShell = new GlowFrame();
     ImageButton back = Ui.icon(this, R.drawable.ic_chevron_left, "Back");
     back.setOnClickListener(v -> dismissNowPlaying());
@@ -1864,12 +1876,34 @@ public final class MainActivity extends android.app.Activity
     LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -1, 1);
     cp.leftMargin = Ui.dp(this, 42);
     page.addView(controls, cp);
+    TextClock clock = new TextClock(this);
+    clock.setFormat12Hour("h:mm");
+    clock.setFormat24Hour("HH:mm");
+    clock.setTextColor(Ui.INK);
+    clock.setTypeface(Ui.serif(this, 500));
+    clock.setIncludeFontPadding(false);
+    int clockSize = nowPlayingClockSize();
+    if (clockSize > 0) {
+      clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, Ui.px(clockSize));
+      clock.setGravity(Gravity.CENTER);
+      FrameLayout.LayoutParams clockp =
+          new FrameLayout.LayoutParams(-1, Ui.dp(this, clockSize + 20), Gravity.TOP);
+      clockp.topMargin = Ui.dp(this, clockSize == 70 ? 10 : 18);
+      stage.addView(clock, clockp);
+    } else {
+      clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, Ui.px(25));
+      clock.setGravity(Gravity.CENTER_VERTICAL);
+      controls.addView(clock, new LinearLayout.LayoutParams(-1, Ui.dp(this, 31)));
+    }
     controls.addView(
         Ui.eyebrow(this, "Now playing"), new LinearLayout.LayoutParams(-1, Ui.dp(this, 23)));
     TextView title = Ui.heading(this, song.title, 46);
-    title.setMaxLines(2);
-    title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-    controls.addView(title, new LinearLayout.LayoutParams(-1, Ui.dp(this, 96)));
+    title.setSingleLine(true);
+    title.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+    title.setMarqueeRepeatLimit(-1);
+    title.setHorizontallyScrolling(true);
+    title.setSelected(true);
+    controls.addView(title, new LinearLayout.LayoutParams(-1, Ui.dp(this, 55)));
     LinearLayout byline = new LinearLayout(this);
     byline.setGravity(Gravity.CENTER_VERTICAL);
     TextView artist = Ui.text(this, song.artist, 13, Ui.INK);
@@ -1943,6 +1977,8 @@ public final class MainActivity extends android.app.Activity
     next.setAlpha(next.isEnabled() ? 1f : .25f);
     next.setOnClickListener(v -> player.next());
     transport.addView(next, new LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52)));
+    nowShuffle = shuffleButton();
+    transport.addView(nowShuffle, new LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52)));
     controls.addView(transport, new LinearLayout.LayoutParams(-1, Ui.dp(this, 70)));
     nowError = Ui.text(this, "", 12, Ui.DANGER);
     nowError.setGravity(Gravity.CENTER);
@@ -1956,6 +1992,21 @@ public final class MainActivity extends android.app.Activity
             Ui.dp(this, 38), Ui.dp(this, 64), Gravity.END | Gravity.CENTER_VERTICAL);
     content.addView(queueOpen, qop);
     refreshPlayerViews();
+  }
+
+  private int nowPlayingClockSize() {
+    if ("amazon".equalsIgnoreCase(android.os.Build.MANUFACTURER)) return 0;
+    int height;
+    if (android.os.Build.VERSION.SDK_INT >= 30) {
+      height = getWindowManager().getCurrentWindowMetrics().getBounds().height();
+    } else {
+      android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+      getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
+      height = metrics.heightPixels;
+    }
+    if (height >= Ui.dp(this, 700)) return 100;
+    if (height >= Ui.dp(this, 600)) return 70;
+    return 0;
   }
 
   private void openQueue() {
@@ -1972,11 +2023,18 @@ public final class MainActivity extends android.app.Activity
         heading,
         new FrameLayout.LayoutParams(
             Ui.dp(this, 180), Ui.dp(this, 49), Gravity.START | Gravity.CENTER_VERTICAL));
+    LinearLayout queueModes = new LinearLayout(this);
+    queueModes.setGravity(Gravity.CENTER);
     queueRepeat = repeatButton();
+    queueModes.addView(
+        queueRepeat, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
+    queueShuffle = shuffleButton();
+    queueModes.addView(
+        queueShuffle, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
     head.addView(
-        queueRepeat,
+        queueModes,
         new FrameLayout.LayoutParams(
-            Ui.dp(this, 44), Ui.dp(this, 44), Gravity.CENTER));
+            Ui.dp(this, 88), Ui.dp(this, 44), Gravity.CENTER));
     ImageButton close = Ui.icon(this, R.drawable.ic_chevron_right, "Close queue");
     close.setOnClickListener(v -> drawer.closeDrawer(Gravity.RIGHT));
     head.addView(
@@ -2892,7 +2950,20 @@ public final class MainActivity extends android.app.Activity
             .setNegativeButton("Cancel", null)
             .create();
     dialog.setOnShowListener(
-        ignored -> dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Ui.MUTED));
+        ignored -> {
+          if (dialog.getWindow() != null)
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Ui.SURFACE));
+          int titleId = getResources().getIdentifier("alertTitle", "id", "android");
+          TextView title = titleId == 0 ? null : dialog.findViewById(titleId);
+          if (title != null) title.setTextColor(Ui.INK);
+          android.widget.ListView options = dialog.getListView();
+          options.setBackgroundColor(Ui.SURFACE);
+          for (int i = 0; i < options.getChildCount(); i++) {
+            View option = options.getChildAt(i);
+            if (option instanceof TextView text) text.setTextColor(Ui.INK);
+          }
+          dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Ui.MUTED);
+        });
     dialog.show();
   }
 
@@ -3032,11 +3103,8 @@ public final class MainActivity extends android.app.Activity
     runOnUiThread(
         () -> {
           if (!bound) return;
-          Models.Song current = queue.current();
-          String currentId = current == null ? null : current.id;
           boolean currentChanged =
-              screen.equals("now")
-                  && (currentId == null ? nowSongId != null : !currentId.equals(nowSongId));
+              screen.equals("now") && queue.currentOccurrence() != nowOccurrence;
           boolean queueOpen = drawer != null && drawer.isDrawerOpen(Gravity.RIGHT);
           if (currentChanged) showNowPlaying();
           if (mini != null && (miniTitle == null || mini.getChildCount() == 0)) buildMini();
@@ -3074,6 +3142,8 @@ public final class MainActivity extends android.app.Activity
     }
     refreshRepeatButton(nowRepeat);
     refreshRepeatButton(queueRepeat);
+    refreshShuffleButton(nowShuffle);
+    refreshShuffleButton(queueShuffle);
     int position = player.position();
     if (mini != null && miniTitle != null) {
       miniTitle.setText(s.title);
@@ -3121,6 +3191,27 @@ public final class MainActivity extends android.app.Activity
             24,
             enabled ? Ui.GOLD : Color.TRANSPARENT));
     button.setContentDescription(enabled ? "Disable repeat" : "Enable repeat");
+    button.setActivated(enabled);
+  }
+
+  private ImageButton shuffleButton() {
+    ImageButton button = Ui.icon(this, R.drawable.ic_shuffle, "Enable shuffle");
+    button.setOnClickListener(v -> player.toggleShuffle());
+    refreshShuffleButton(button);
+    return button;
+  }
+
+  private void refreshShuffleButton(ImageButton button) {
+    if (button == null || player == null) return;
+    boolean enabled = player.shuffleEnabled();
+    button.setColorFilter(enabled ? Ui.GOLD : Ui.INK);
+    button.setBackground(
+        Ui.ripple(
+            this,
+            Color.TRANSPARENT,
+            24,
+            enabled ? Ui.GOLD : Color.TRANSPARENT));
+    button.setContentDescription(enabled ? "Disable shuffle" : "Enable shuffle");
     button.setActivated(enabled);
   }
 

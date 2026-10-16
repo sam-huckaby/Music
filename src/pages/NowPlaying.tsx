@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { ChevronLeft, ChevronRight, ListMusic, LoaderCircle, Pause, Play, Repeat, SkipBack, SkipForward } from 'lucide-react'
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { ChevronLeft, ChevronRight, ListMusic, LoaderCircle, Pause, Play, Repeat, Shuffle, SkipBack, SkipForward } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Artwork } from '../components/Artwork'
 import { formatTime } from '../components/Media'
@@ -12,6 +12,66 @@ import { formatReleaseDate } from '../lib/format'
 import { isDownwardSwipe } from '../lib/gesture'
 import { useMediaQuery } from '../lib/media'
 import { subsonic } from '../lib/subsonic'
+
+const systemTimeFormatter = new Intl.DateTimeFormat(undefined, {
+  hour: 'numeric',
+  minute: '2-digit',
+})
+
+function SystemTime() {
+  const [now, setNow] = useState(() => new Date())
+
+  useEffect(() => {
+    let interval = 0
+    const timeout = window.setTimeout(() => {
+      setNow(new Date())
+      interval = window.setInterval(() => setNow(new Date()), 60_000)
+    }, 60_000 - Date.now() % 60_000)
+
+    return () => {
+      window.clearTimeout(timeout)
+      window.clearInterval(interval)
+    }
+  }, [])
+
+  return <time className="now-clock" dateTime={now.toISOString()}>{systemTimeFormatter.format(now)}</time>
+}
+
+function MarqueeTitle({ title }: { title: string }) {
+  const viewportRef = useRef<HTMLHeadingElement>(null)
+  const titleRef = useRef<HTMLSpanElement>(null)
+  const [overflowing, setOverflowing] = useState(false)
+  const [duration, setDuration] = useState(12)
+
+  useEffect(() => {
+    const measure = () => {
+      const viewport = viewportRef.current
+      const text = titleRef.current
+      if (!viewport || !text) return
+      setOverflowing(text.scrollWidth > viewport.clientWidth)
+      setDuration(Math.max(12, text.scrollWidth / 35))
+    }
+
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure)
+      return () => window.removeEventListener('resize', measure)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(viewportRef.current!)
+    observer.observe(titleRef.current!)
+    return () => observer.disconnect()
+  }, [title])
+
+  return (
+    <h1 ref={viewportRef} className={overflowing ? 'now-title is-overflowing' : 'now-title'}>
+      <span className="now-title-track" style={{ '--marquee-duration': `${duration}s` } as CSSProperties}>
+        <span ref={titleRef}>{title}</span>
+        {overflowing && <span aria-hidden="true">{title}</span>}
+      </span>
+    </h1>
+  )
+}
 
 export function NowPlayingPage() {
   const navigate = useNavigate()
@@ -25,7 +85,7 @@ export function NowPlayingPage() {
   const suppressVisualizationClick = useRef(false)
   const compactQueue = useMediaQuery('(max-width: 1100px)')
   const { activeServer } = useServers()
-  const { current, queue, queueIndex, playing, loading, currentTime, duration, error, repeatEnabled, toggle, next, previous, seek, toggleRepeat } = usePlayer()
+  const { current, queue, queueIndex, playing, loading, currentTime, duration, error, repeatEnabled, shuffleEnabled, toggle, next, previous, seek, toggleRepeat, toggleShuffle } = usePlayer()
   const album = useQuery({
     queryKey: ['album', activeServer!.id, current?.albumId],
     queryFn: ({ signal }) => subsonic.album(activeServer!, current!.albumId!, signal),
@@ -116,11 +176,12 @@ export function NowPlayingPage() {
         </button>
       </div>
       <section className="now-controls">
+        <SystemTime />
         <p className="eyebrow">Now playing</p>
-        <h1>{current.title}</h1>
+        <MarqueeTitle title={current.title} />
         <p className="now-byline">{current.artistId ? <Link to={`/artists/${current.artistId}`}>{current.artist}</Link> : current.artist}<span> from </span>{current.albumId ? <Link to={`/albums/${current.albumId}`}>{current.album}</Link> : current.album}{releaseDate && <span className="release-date"> ({releaseDate})</span>}</p>
         <div className="seek-control"><input type="range" min="0" max={duration || 1} value={Math.min(currentTime, duration || 1)} onChange={(event) => seek(Number(event.target.value))} aria-label="Track position" /><div><span>{formatTime(currentTime)}</span><span>-{formatTime(Math.max(0, duration - currentTime))}</span></div></div>
-        <div className="transport"><button className="repeat-button icon-button" type="button" onClick={toggleRepeat} aria-label={repeatEnabled ? 'Disable repeat' : 'Enable repeat'} aria-pressed={repeatEnabled}><Repeat /></button><button className="icon-button" type="button" onClick={previous} disabled={queueIndex === 0 && currentTime < 5} aria-label="Previous track"><SkipBack fill="currentColor" /></button><button className="player-button player-button--large" type="button" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>{loading ? <LoaderCircle className="spin" /> : playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}</button><button className="icon-button" type="button" onClick={next} disabled={queueIndex >= queue.length - 1} aria-label="Next track"><SkipForward fill="currentColor" /></button></div>
+        <div className="transport"><button className="mode-button icon-button" type="button" onClick={toggleRepeat} aria-label={repeatEnabled ? 'Disable repeat' : 'Enable repeat'} aria-pressed={repeatEnabled}><Repeat /></button><button className="icon-button" type="button" onClick={previous} disabled={queueIndex === 0 && currentTime < 5} aria-label="Previous track"><SkipBack fill="currentColor" /></button><button className="player-button player-button--large" type="button" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>{loading ? <LoaderCircle className="spin" /> : playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}</button><button className="icon-button" type="button" onClick={next} disabled={queueIndex >= queue.length - 1} aria-label="Next track"><SkipForward fill="currentColor" /></button><button className="mode-button icon-button" type="button" onClick={toggleShuffle} aria-label={shuffleEnabled ? 'Disable shuffle' : 'Enable shuffle'} aria-pressed={shuffleEnabled}><Shuffle /></button></div>
         {error && <p className="player-error">{error}</p>}
       </section>
       <button

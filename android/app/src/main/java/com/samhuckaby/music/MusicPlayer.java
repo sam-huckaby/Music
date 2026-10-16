@@ -106,7 +106,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
   }
 
   void next() {
-    if (queue.next()) load();
+    if (queue.next(repeatEnabled)) load();
     else {
       stop();
       listener.ended();
@@ -179,6 +179,16 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
 
   void toggleRepeat() {
     repeatEnabled = !repeatEnabled;
+    listener.changed();
+  }
+
+  boolean shuffleEnabled() {
+    return queue.shuffleEnabled();
+  }
+
+  void toggleShuffle() {
+    queue.toggleShuffle();
+    refreshPrefetch();
     listener.changed();
   }
 
@@ -381,8 +391,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     releasePreparationWakeLock();
     state = State.IDLE;
     resumePosition = 0;
-    if (repeatEnabled && queue.repeatCurrent()) load();
-    else if (queue.next()) load();
+    if (queue.next(repeatEnabled)) load();
     else {
       listener.error("");
       listener.ended();

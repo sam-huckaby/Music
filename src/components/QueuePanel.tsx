@@ -1,7 +1,7 @@
 /* oxlint-disable react/incompatible-library */
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
-import { ArrowDown, ArrowUp, ChevronRight, ListMusic, Repeat, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronRight, ListMusic, Repeat, Shuffle, Trash2 } from 'lucide-react'
 import { useQueuePlayer } from '../context/PlayerContext'
 import { isLeftSwipe } from '../lib/gesture'
 import type { Song } from '../types'
@@ -9,7 +9,7 @@ import { ActionMenu } from './ActionMenu'
 import { Artwork } from './Artwork'
 
 export function QueuePanel({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { queue, queueIndex, repeatEnabled, toggleRepeat, playQueueIndex, removeFromQueue, moveInQueue } = useQueuePlayer()
+  const { queue, queueOccurrenceIds, queueIndex, repeatEnabled, shuffleEnabled, toggleRepeat, toggleShuffle, playQueueIndex, removeFromQueue, moveInQueue } = useQueuePlayer()
   const upcoming = queue.slice(queueIndex + 1)
   const listRef = useRef<HTMLOListElement>(null)
   const virtualized = upcoming.length > 60
@@ -27,9 +27,10 @@ export function QueuePanel({ open, onClose }: { open: boolean; onClose: () => vo
     <aside className={`queue-panel ${open ? 'is-open' : ''}`} aria-label="Play queue">
       <div className="queue-heading">
         <div><p className="eyebrow">Up next</p><span>{upcoming.length} {upcoming.length === 1 ? 'track' : 'tracks'}</span></div>
-        <button className="queue-repeat repeat-button icon-button" type="button" onClick={toggleRepeat} aria-label={repeatEnabled ? 'Disable repeat' : 'Enable repeat'} aria-pressed={repeatEnabled}>
-          <Repeat />
-        </button>
+        <div className="queue-modes">
+          <button className="mode-button icon-button" type="button" onClick={toggleRepeat} aria-label={repeatEnabled ? 'Disable repeat' : 'Enable repeat'} aria-pressed={repeatEnabled}><Repeat /></button>
+          <button className="mode-button icon-button" type="button" onClick={toggleShuffle} aria-label={shuffleEnabled ? 'Disable shuffle' : 'Enable shuffle'} aria-pressed={shuffleEnabled}><Shuffle /></button>
+        </div>
         <button className="queue-close icon-button" type="button" onClick={onClose} aria-label="Close queue" autoFocus={open}>
           <ChevronRight />
         </button>
@@ -42,7 +43,7 @@ export function QueuePanel({ open, onClose }: { open: boolean; onClose: () => vo
           const index = queueIndex + offset + 1
           return (
             <UpcomingQueueRow
-              key={`${queueIndex}-${song.id}-${index}`}
+              key={queueOccurrenceIds[index]}
               song={song}
               index={index}
               virtualRow={row}

@@ -1,6 +1,7 @@
 /* oxlint-disable react/only-export-components, react/set-state-in-effect */
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -13,7 +14,7 @@ import {
 } from 'react'
 import { streamUrl, subsonic } from '../lib/subsonic'
 import { resolveDuration } from '../lib/playback'
-import { emptyQueue, MAX_UPCOMING_TRACKS, queueReducer, type QueueAction } from '../lib/queue'
+import { createShuffleOrder, emptyQueue, MAX_UPCOMING_TRACKS, queueReducer, type QueueAction } from '../lib/queue'
 import type { Song } from '../types'
 import { useServers } from './ServerContext'
 
@@ -27,6 +28,7 @@ interface PlayerContextValue {
   duration: number
   error: string | null
   repeatEnabled: boolean
+  shuffleEnabled: boolean
   playQueue: (songs: Song[], startIndex?: number) => void
   addToQueue: (song: Song) => void
   playQueueIndex: (index: number) => void
@@ -37,15 +39,19 @@ interface PlayerContextValue {
   previous: () => void
   seek: (time: number) => void
   toggleRepeat: () => void
+  toggleShuffle: () => void
 }
 
 interface QueuePlayerContextValue {
   current: Song | null
   queue: Song[]
+  queueOccurrenceIds: string[]
   queueIndex: number
   playing: boolean
   repeatEnabled: boolean
+  shuffleEnabled: boolean
   toggleRepeat: () => void
+  toggleShuffle: () => void
   dispatch: Dispatch<QueueAction>
 }
 
@@ -57,7 +63,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const scrobbledRef = useRef(false)
   const mp3FallbackRef = useRef(false)
-  const [{ songs: queue, index: queueIndex }, dispatchQueue] = useReducer(queueReducer, emptyQueue)
+  const [{ songs: queue, index: queueIndex, occurrenceIds: queueOccurrenceIds, shuffleEnabled }, dispatchQueue] = useReducer(queueReducer, emptyQueue)
   const [playing, setPlaying] = useState(false)
   const [loading, setLoading] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -65,8 +71,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null)
   const [repeatEnabled, setRepeatEnabled] = useState(false)
   const current = queue[queueIndex] ?? null
+  const currentOccurrenceId = queueOccurrenceIds[queueIndex] ?? null
 
-  const next = () => dispatchQueue({ type: 'next' })
+  const next = () => dispatchQueue({ type: 'next', repeat: repeatEnabled })
   const previous = () => {
     const audio = audioRef.current
     if (audio && audio.currentTime > 5) audio.currentTime = 0
@@ -120,9 +127,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return
     }
 
-    const nextCurrent = queue[queueIndex + 1] ?? current
-    dispatchQueue({ type: 'repeat' })
-    if (nextCurrent !== current) return
+    const nextOccurrenceId = queueOccurrenceIds[queueIndex + 1] ?? currentOccurrenceId
+    dispatchQueue({ type: 'next', repeat: true })
+    if (nextOccurrenceId !== currentOccurrenceId) return
 
     const audio = audioRef.current
     if (!audio || !current) return
@@ -202,7 +209,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         album: current.album,
       })
     }
-  }, [activeServer, current])
+  }, [activeServer, current, currentOccurrenceId])
 
   useEffect(() => {
     const audio = audioRef.current
@@ -219,7 +226,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const playQueue = (songs: Song[], startIndex = 0) => {
     if (!songs.length) return
-    dispatchQueue({ type: 'replace', songs, index: startIndex })
+    const selectedIndex = Math.min(Math.max(startIndex, 0), songs.length - 1)
+    dispatchQueue({
+      type: 'replace',
+      songs,
+      index: startIndex,
+      shuffleOrder: shuffleEnabled
+        ? createShuffleOrder(Math.min(MAX_UPCOMING_TRACKS, songs.length - selectedIndex - 1))
+        : undefined,
+    })
   }
 
   const addToQueue = (song: Song) => dispatchQueue({ type: 'append', song })
@@ -248,16 +263,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (audioRef.current) audioRef.current.currentTime = time
   }
   const toggleRepeat = () => setRepeatEnabled((enabled) => !enabled)
+  const toggleShuffle = useCallback(() => dispatchQueue({
+    type: 'toggle-shuffle',
+    shuffleOrder: createShuffleOrder(queue.length - queueIndex - 1),
+  }), [queue.length, queueIndex])
 
   const queuePlayerValue = useMemo(() => ({
     current,
     queue,
+    queueOccurrenceIds,
     queueIndex,
     playing,
     repeatEnabled,
+    shuffleEnabled,
     toggleRepeat,
+    toggleShuffle,
     dispatch: dispatchQueue,
-  }), [current, queue, queueIndex, playing, repeatEnabled])
+  }), [current, queue, queueOccurrenceIds, queueIndex, playing, repeatEnabled, shuffleEnabled, toggleShuffle])
 
   return (
     <QueuePlayerContext.Provider value={queuePlayerValue}>
@@ -272,6 +294,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           duration,
           error,
           repeatEnabled,
+          shuffleEnabled,
           playQueue,
           addToQueue,
           playQueueIndex,
@@ -282,6 +305,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           previous,
           seek,
           toggleRepeat,
+          toggleShuffle,
         }}
       >
         {children}
@@ -304,7 +328,17 @@ export function useQueuePlayer() {
   return {
     ...state,
     queueFull,
-    playQueue: (songs: Song[], index = 0) => dispatch({ type: 'replace', songs, index }),
+    playQueue: (songs: Song[], index = 0) => {
+      const selectedIndex = Math.min(Math.max(index, 0), songs.length - 1)
+      dispatch({
+        type: 'replace',
+        songs,
+        index,
+        shuffleOrder: state.shuffleEnabled
+          ? createShuffleOrder(Math.min(MAX_UPCOMING_TRACKS, songs.length - selectedIndex - 1))
+          : undefined,
+      })
+    },
     addToQueue: (song: Song) => dispatch({ type: 'append', song }),
     playQueueIndex: (index: number) => dispatch({ type: 'select', index }),
     removeFromQueue: (index: number) => dispatch({ type: 'remove', index }),
