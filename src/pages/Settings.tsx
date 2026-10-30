@@ -49,7 +49,7 @@ export function SettingsPage() {
         {profiles.map((profile) => (
           <article className={profile.id === activeId ? 'server-card server-card--active' : 'server-card'} key={profile.id}>
             <Server /><div><strong>{profile.name}</strong><span>{profile.url}</span><small>{profile.username}{profile.maxBitRate ? ` · ${profile.maxBitRate} kbps` : ' · original quality'}</small></div>
-            {profile.id === activeId ? <span className="active-label"><Check /> Active</span> : <button className="button button--secondary" type="button" onClick={() => activateServer(profile.id)}>Use server</button>}
+            {profile.id === activeId ? <span className="active-label"><Check /> Active</span> : <button className="button button--secondary" type="button" onClick={() => activateServer(profile.id)}>Connect</button>}
             <button className="text-button" type="button" onClick={() => setEditing(profile)}>Edit</button>
             <button className="icon-button danger" type="button" aria-label={`Remove ${profile.name}`} disabled={profiles.length === 1} onClick={() => removeServer(profile.id)}><Trash2 /></button>
           </article>

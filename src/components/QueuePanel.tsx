@@ -7,6 +7,7 @@ import { isLeftSwipe } from '../lib/gesture'
 import type { Song } from '../types'
 import { ActionMenu } from './ActionMenu'
 import { Artwork } from './Artwork'
+import { PlaylistPicker } from './PlaylistPicker'
 
 export function QueuePanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { queue, queueOccurrenceIds, queueIndex, repeatEnabled, shuffleEnabled, toggleRepeat, toggleShuffle, playQueueIndex, removeFromQueue, moveInQueue } = useQueuePlayer()
@@ -98,6 +99,7 @@ function UpcomingQueueRow({
   const swipeStart = useRef<{ x: number; y: number; pointerId: number } | null>(null)
   const suppressClick = useRef(false)
   const [offset, setOffset] = useState(0)
+  const [pickPlaylist, setPickPlaylist] = useState(false)
 
   const startSwipe = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'mouse' || (event.target as HTMLElement).closest('.action-menu-trigger')) return
@@ -169,11 +171,13 @@ function UpcomingQueueRow({
         <ActionMenu
           label={`Queue options for ${song.title}`}
           items={[
+            { label: 'Add to playlist', icon: <ListMusic />, onSelect: () => setPickPlaylist(true) },
             { label: 'Remove', icon: <Trash2 />, danger: true, onSelect: onRemove },
             { label: 'Move up', icon: <ArrowUp />, disabled: first, onSelect: () => onMove(-1) },
             { label: 'Move down', icon: <ArrowDown />, disabled: last, onSelect: () => onMove(1) },
           ]}
         />
+        {pickPlaylist && <PlaylistPicker song={song} onClose={() => setPickPlaylist(false)} />}
       </div>
     </li>
   )

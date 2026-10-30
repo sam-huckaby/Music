@@ -2,6 +2,8 @@
 
 A touch-friendly Navidrome web client built with Vite, React, TypeScript, and Bun.
 
+The native Android and iOS apps are in `android/` and `ios/`. An installable iPhone-style PWA with its own build and deployment instructions is in [`pwa/`](pwa/README.md).
+
 ## Run locally
 
 ```sh

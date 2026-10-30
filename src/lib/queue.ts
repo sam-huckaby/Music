@@ -22,6 +22,7 @@ export type QueueAction =
   | { type: 'move'; index: number; direction: -1 | 1 }
   | { type: 'toggle-shuffle'; shuffleOrder?: number[] }
   | { type: 'clear' }
+  | { type: 'clear-upcoming' }
 
 export const emptyQueue: QueueState = {
   songs: [],
@@ -133,6 +134,17 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
         nextOccurrenceId: state.nextOccurrenceId,
         shuffleEnabled: state.shuffleEnabled,
       }
+    case 'clear-upcoming': {
+      if (state.index < 0 || state.index + 1 >= state.songs.length) return state
+      const keep = state.index + 1
+      const remainingIds = new Set(state.occurrenceIds.slice(0, keep))
+      return {
+        ...state,
+        songs: state.songs.slice(0, keep),
+        occurrenceIds: state.occurrenceIds.slice(0, keep),
+        canonicalOrder: state.canonicalOrder.filter((id) => remainingIds.has(id)),
+      }
+    }
   }
 }
 

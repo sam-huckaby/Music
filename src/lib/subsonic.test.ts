@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { md5 } from 'js-md5'
-import { buildSubsonicUrl, normalizeServerUrl, songArtistRoles, streamUrl, subsonic } from './subsonic'
+import { buildSubsonicUrl, filterMusicArtists, normalizeServerUrl, songArtistRoles, streamUrl, subsonic } from './subsonic'
 import type { ServerProfile } from '../types'
 
 const server: ServerProfile = {
@@ -40,6 +40,39 @@ describe('Subsonic client', () => {
     expect(original.searchParams.has('format')).toBe(false)
     expect(fallback.searchParams.get('format')).toBe('mp3')
     expect(fallback.searchParams.get('id')).toBe('wma-song')
+  })
+
+  it('reads playlists in order and sends repeated song IDs without collapsing duplicates', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ 'subsonic-response': {
+        status: 'ok', version: '1.16.1', playlists: { playlist: { id: 'mix', name: 'The Mix', songCount: 2, readonly: false } },
+      } })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ 'subsonic-response': {
+        status: 'ok', version: '1.16.1', playlist: { id: 'mix', name: 'The Mix', songCount: 2, entry: [
+          { id: 'song', title: 'First' }, { id: 'song', title: 'First' },
+        ] },
+      } })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ 'subsonic-response': {
+        status: 'ok', version: '1.16.1', playlist: { id: 'new', name: 'New', songCount: 2 },
+      } })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ 'subsonic-response': { status: 'ok', version: '1.16.1' } })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ 'subsonic-response': { status: 'ok', version: '1.16.1' } })))
+
+    await expect(subsonic.getPlaylists(server)).resolves.toEqual([{ id: 'mix', name: 'The Mix', songCount: 2, readonly: false }])
+    await expect(subsonic.getPlaylist(server, 'mix')).resolves.toMatchObject({ entry: [{ id: 'song' }, { id: 'song' }] })
+    await subsonic.createPlaylist(server, 'New', ['song', 'song'])
+    await subsonic.updatePlaylist(server, 'mix', { songIdToAdd: ['song', 'song'], songIndexToRemove: [1] })
+    await subsonic.deletePlaylist(server, 'mix')
+
+    const create = new URL(String(fetchMock.mock.calls[2][0]))
+    const update = new URL(String(fetchMock.mock.calls[3][0]))
+    expect(create.pathname).toBe('/rest/createPlaylist.view')
+    expect(create.searchParams.getAll('songId')).toEqual(['song', 'song'])
+    expect(update.searchParams.getAll('songIdToAdd')).toEqual(['song', 'song'])
+    expect(update.searchParams.getAll('songIndexToRemove')).toEqual(['1'])
+    const deletion = new URL(String(fetchMock.mock.calls[4][0]))
+    expect(deletion.pathname).toBe('/rest/deletePlaylist.view')
+    expect(deletion.searchParams.get('id')).toBe('mix')
   })
 
   it('normalizes grouped Navidrome search results', async () => {
@@ -88,6 +121,89 @@ describe('Subsonic client', () => {
     expect(songUrl.searchParams.get('genre')).toBe('R&B / Soul')
     expect(songUrl.searchParams.get('count')).toBe('50')
     expect(songUrl.searchParams.get('offset')).toBe('100')
+  })
+
+  it('parses audiobook catalog and progress responses from dedicated endpoints', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        'subsonic-response': { status: 'ok', version: '1.16.1', audiobooks: { album: { id: 'book-1', name: 'The Book' } } },
+      })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        'subsonic-response': { status: 'ok', version: '1.16.1', audiobookAuthors: { author: { id: 'author-1', name: 'The Author', albumCount: 1 } } },
+      })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        'subsonic-response': { status: 'ok', version: '1.16.1', audiobookGenres: { genre: { value: 'fantasy', name: 'Fantasy', albumCount: 1, songCount: 12 } } },
+      })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        'subsonic-response': { status: 'ok', version: '1.16.1', audiobookProgress: { albumId: 'book-1', trackId: 'chapter-2', positionMs: 45000, completed: false } },
+      })))
+
+    await expect(subsonic.getAudiobooks(server, 'byGenre', 41, 40, 'fantasy')).resolves.toEqual([{ id: 'book-1', name: 'The Book' }])
+    await expect(subsonic.getAudiobookAuthors(server)).resolves.toEqual([{ id: 'author-1', name: 'The Author', albumCount: 1 }])
+    await expect(subsonic.getAudiobookGenres(server)).resolves.toEqual([{ value: 'fantasy', name: 'Fantasy', albumCount: 1, songCount: 12 }])
+    await expect(subsonic.getAudiobookProgress(server, 'book-1')).resolves.toEqual({ albumId: 'book-1', trackId: 'chapter-2', positionMs: 45000, completed: false })
+
+    const booksUrl = new URL(String(fetchMock.mock.calls[0][0]))
+    expect(booksUrl.pathname).toBe('/rest/getAudiobooks.view')
+    expect(booksUrl.searchParams.get('type')).toBe('byGenre')
+    expect(booksUrl.searchParams.get('size')).toBe('41')
+    expect(booksUrl.searchParams.get('offset')).toBe('40')
+    expect(booksUrl.searchParams.get('genre')).toBe('fantasy')
+  })
+
+  it('keeps authors with music albums or credits while excluding audiobook-only authors', async () => {
+    const artists = [
+      { id: 'dumas', name: 'Alexandre Dumas' },
+      { id: 'mixed', name: 'Mixed Artist' },
+      { id: 'guest', name: 'Guest Author' },
+      { id: 'musician', name: 'Musician' },
+    ]
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input))
+      const id = url.searchParams.get('id')
+      let data: Record<string, unknown> = {}
+      switch (url.pathname) {
+        case '/rest/getAudiobookAuthors.view':
+          data = { audiobookAuthors: { author: artists.slice(0, 3) } }
+          break
+        case '/rest/getArtist.view':
+          data = { artist: { album: id === 'mixed' ? [{ id: 'book' }, { id: 'music-album' }] : { id: 'book' } } }
+          break
+        case '/rest/getAudiobookAuthor.view':
+          data = { audiobookAuthor: { album: { id: 'book' } } }
+          break
+        case '/rest/search3.view':
+          data = { searchResult3: { song: id === 'guest' || url.searchParams.get('query') === 'Guest Author'
+            ? [{ id: 'song', title: 'Song', albumId: 'music-album', contributors: [{ role: 'writer', artist: { id: 'guest', name: 'Guest Author' } }] }]
+            : [{ id: 'chapter', title: 'Chapter', artistId: 'dumas', albumId: 'book' }] } }
+          break
+      }
+      return new Response(JSON.stringify({ 'subsonic-response': { status: 'ok', version: '1.16.1', ...data } }))
+    })
+
+    await expect(filterMusicArtists(server, artists)).resolves.toEqual(artists.slice(1))
+  })
+
+  it('does not hide artists if the audiobook author endpoint is unavailable', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      'subsonic-response': { status: 'failed', version: '1.16.1', error: { message: 'Unsupported endpoint' } },
+    })))
+    const artists = [{ id: 'a', name: 'Musician' }]
+    await expect(filterMusicArtists(server, artists)).resolves.toEqual(artists)
+  })
+
+  it('sends rounded audiobook progress without scrobbling', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      'subsonic-response': { status: 'ok', version: '1.16.1' },
+    })))
+
+    await subsonic.saveAudiobookProgress(server, 'book-1', 'chapter-3', 1234.6, false)
+    const url = new URL(String(fetchMock.mock.calls[0][0]))
+    expect(url.pathname).toBe('/rest/saveAudiobookProgress.view')
+    expect(url.searchParams.get('id')).toBe('book-1')
+    expect(url.searchParams.get('trackId')).toBe('chapter-3')
+    expect(url.searchParams.get('positionMs')).toBe('1235')
+    expect(url.searchParams.get('completed')).toBe('false')
   })
 
   it('keeps direct search results when genre augmentation fails', async () => {

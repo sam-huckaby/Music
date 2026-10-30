@@ -1,5 +1,5 @@
 /* oxlint-disable react/only-export-components */
-import { ListPlus, Play } from 'lucide-react'
+import { ListMusic, ListPlus } from 'lucide-react'
 import { useState } from 'react'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { Link } from 'react-router-dom'
@@ -8,6 +8,7 @@ import type { Album, Artist, Genre, Song } from '../types'
 import { genreColor, genreInitials } from '../lib/genres'
 import { ActionMenu } from './ActionMenu'
 import { Artwork } from './Artwork'
+import { PlaylistPicker } from './PlaylistPicker'
 
 export function AlbumCard({ album }: { album: Album }) {
   return (
@@ -45,12 +46,15 @@ export function SongList({
   songs,
   label = 'Songs',
   getSubtitle,
+  playlistActionsEnabled = true,
 }: {
   songs: Song[]
   label?: string
   getSubtitle?: (song: Song) => string
+  playlistActionsEnabled?: boolean
 }) {
   const { playQueue, addToQueue, current, playing, queueFull } = useQueuePlayer()
+  const [playlistSong, setPlaylistSong] = useState<Song | null>(null)
   const [listElement, setListElement] = useState<HTMLOListElement | null>(null)
   const virtualized = songs.length > 80
   const scrollMargin = listElement?.offsetTop ?? 0
@@ -76,7 +80,7 @@ export function SongList({
         const active = current?.id === song.id
         return (
           <li
-            key={song.id}
+            key={`${index}-${song.id}`}
             className={active ? 'is-playing' : ''}
             data-index={row?.index}
             ref={row ? virtualizer.measureElement : undefined}
@@ -95,13 +99,13 @@ export function SongList({
             <ActionMenu
               label={`More options for ${song.title}`}
               items={[
-                { label: 'Play', icon: <Play fill="currentColor" />, onSelect: () => playQueue(songs, index) },
                 {
                   label: queueFull ? 'Queue full (200)' : 'Add to queue',
                   icon: <ListPlus />,
                   disabled: queueFull,
                   onSelect: () => addToQueue(song),
                 },
+                ...(playlistActionsEnabled ? [{ label: 'Add to playlist', icon: <ListMusic />, onSelect: () => setPlaylistSong(song) }] : []),
               ]}
             />
           </li>
@@ -112,6 +116,7 @@ export function SongList({
           <ListPlus aria-hidden="true" /> No songs found
         </li>
       )}
+      {playlistSong && <PlaylistPicker song={playlistSong} onClose={() => setPlaylistSong(null)} />}
     </ol>
   )
 }

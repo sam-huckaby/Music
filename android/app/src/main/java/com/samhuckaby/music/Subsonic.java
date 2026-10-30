@@ -18,6 +18,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 final class Subsonic {
   static final int ARTIST_SONG_PAGE = 250;
@@ -131,8 +132,11 @@ final class Subsonic {
     append(b, "v", "1.16.1");
     append(b, "c", "music");
     append(b, "f", "json");
-    for (Map.Entry<String, ?> e : params.entrySet())
-      if (e.getValue() != null) append(b, e.getKey(), String.valueOf(e.getValue()));
+    for (Map.Entry<String, ?> e : params.entrySet()) {
+      if (e.getValue() instanceof Iterable<?> values) {
+        for (Object value : values) if (value != null) append(b, e.getKey(), String.valueOf(value));
+      } else if (e.getValue() != null) append(b, e.getKey(), String.valueOf(e.getValue()));
+    }
     return b.toString();
   }
 
@@ -158,6 +162,13 @@ final class Subsonic {
       p.put("format", "mp3");
     }
     return url(s, "stream", p);
+  }
+
+  String audiobookStream(Models.Server s, Models.Song chapter) {
+    Map<String, Object> params = new LinkedHashMap<>();
+    params.put("id", chapter.id);
+    params.put("maxBitRate", s.maxBitRate);
+    return url(s, "stream", params);
   }
 
   static String artworkKey(Models.Server s, String id, int size) {
@@ -275,6 +286,53 @@ final class Subsonic {
     return request(s, "getGenres", Map.of(), Subsonic::parseGenres, ok, bad);
   }
 
+  static List<Models.Playlist> parsePlaylists(JSONObject r) {
+    JSONObject playlists = r.optJSONObject("playlists");
+    return Models.parseArray(playlists == null ? null : playlists.opt("playlist"), Models.Playlist::new);
+  }
+
+  static Models.Playlist parsePlaylist(JSONObject r) throws Exception {
+    JSONObject playlist = r.optJSONObject("playlist");
+    if (playlist == null) throw new Exception("Playlist was not found.");
+    if (!playlist.has("entry")) playlist.put("entry", new JSONArray());
+    return new Models.Playlist(playlist);
+  }
+
+  Call playlists(Models.Server s, Success<Object> ok, Failure bad) {
+    return request(s, "getPlaylists", Map.of(), Subsonic::parsePlaylists, ok, bad);
+  }
+
+  Call playlist(Models.Server s, String id, Success<Object> ok, Failure bad) {
+    return request(s, "getPlaylist", Map.of("id", id), Subsonic::parsePlaylist, ok, bad);
+  }
+
+  Call createPlaylist(Models.Server s, String name, Success<Object> ok, Failure bad) {
+    return request(s, "createPlaylist", Map.of("name", name), Subsonic::parsePlaylist, ok, bad);
+  }
+
+  Call updatePlaylist(
+      Models.Server s, String id, String name, List<String> add, List<Integer> remove,
+      Success<Object> ok, Failure bad) {
+    Map<String, Object> params = new LinkedHashMap<>();
+    params.put("playlistId", id);
+    if (name != null) params.put("name", name);
+    if (!add.isEmpty()) params.put("songIdToAdd", add);
+    if (!remove.isEmpty()) params.put("songIndexToRemove", remove);
+    return request(s, "updatePlaylist", params, r -> r, ok, bad);
+  }
+
+  Call deletePlaylist(Models.Server s, String id, Success<Object> ok, Failure bad) {
+    return request(s, "deletePlaylist", Map.of("id", id), r -> r, ok, bad);
+  }
+
+  Call searchSongs(Models.Server s, String query, Success<Object> ok, Failure bad) {
+    return request(s, "search3", Map.of("query", query, "artistCount", 0, "albumCount", 0,
+        "songCount", 50), r -> {
+          JSONObject result = r.optJSONObject("searchResult3");
+          return Models.parseArray(result == null ? null : result.opt("song"), Models.Song::new);
+        }, ok, bad);
+  }
+
   Call albums(Models.Server s, String type, int size, int offset, Success<Object> ok, Failure bad) {
     return request(
         s,
@@ -310,6 +368,123 @@ final class Subsonic {
   static List<Models.Album> parseAlbumList(JSONObject r) {
     JSONObject albums = r.optJSONObject("albumList2");
     return Models.parseArray(albums == null ? null : albums.opt("album"), Models.Album::new);
+  }
+
+  static List<Models.Album> parseAudiobooks(JSONObject r) {
+    JSONObject albums = r.optJSONObject("audiobooks");
+    return Models.parseArray(albums == null ? null : albums.opt("album"), Models.Album::new);
+  }
+
+  Call audiobooks(
+      Models.Server s,
+      String type,
+      int size,
+      int offset,
+      String genre,
+      Success<Object> ok,
+      Failure bad) {
+    Map<String, Object> p = new LinkedHashMap<>();
+    p.put("type", type);
+    p.put("size", size);
+    p.put("offset", offset);
+    if (genre != null && !genre.isEmpty()) p.put("genre", genre);
+    return request(s, "getAudiobooks", p, Subsonic::parseAudiobooks, ok, bad);
+  }
+
+  static List<Models.Artist> parseAudiobookAuthors(JSONObject r) {
+    JSONObject authors = r.optJSONObject("audiobookAuthors");
+    return Models.parseArray(authors == null ? null : authors.opt("author"), Models.Artist::new);
+  }
+
+  Call audiobookAuthors(Models.Server s, Success<Object> ok, Failure bad) {
+    return request(s, "getAudiobookAuthors", Map.of(), Subsonic::parseAudiobookAuthors, ok, bad);
+  }
+
+  static ArtistResult parseAudiobookAuthor(JSONObject r) throws Exception {
+    JSONObject x = r.optJSONObject("audiobookAuthor");
+    if (x == null) throw new Exception("Audiobook author was not found.");
+    return new ArtistResult(
+        new Models.Artist(x), Models.parseArray(x.opt("album"), Models.Album::new));
+  }
+
+  Call audiobookAuthor(
+      Models.Server s, String id, int size, int offset, Success<Object> ok, Failure bad) {
+    return request(
+        s,
+        "getAudiobookAuthor",
+        Map.of("id", id, "size", size, "offset", offset),
+        Subsonic::parseAudiobookAuthor,
+        ok,
+        bad);
+  }
+
+  static List<Models.Genre> parseAudiobookGenres(JSONObject r) {
+    JSONObject genres = r.optJSONObject("audiobookGenres");
+    return Models.parseArray(genres == null ? null : genres.opt("genre"), Models.Genre::new);
+  }
+
+  Call audiobookGenres(Models.Server s, Success<Object> ok, Failure bad) {
+    return request(s, "getAudiobookGenres", Map.of(), Subsonic::parseAudiobookGenres, ok, bad);
+  }
+
+  Call searchAudiobooks(
+      Models.Server s, String query, int size, int offset, Success<Object> ok, Failure bad) {
+    return request(
+        s,
+        "searchAudiobooks",
+        Map.of("query", query, "size", size, "offset", offset),
+        Subsonic::parseAudiobooks,
+        ok,
+        bad);
+  }
+
+  static Models.Album parseAudiobook(JSONObject r) throws Exception {
+    JSONObject x = r.optJSONObject("audiobook");
+    if (x == null) throw new Exception("Audiobook was not found.");
+    Models.Album book = new Models.Album(x);
+    book.songs = Models.parseArray(x.opt("song"), Models.Song::new);
+    return book;
+  }
+
+  Call audiobook(Models.Server s, String id, Success<Object> ok, Failure bad) {
+    return request(s, "getAudiobook", Map.of("id", id), Subsonic::parseAudiobook, ok, bad);
+  }
+
+  static Models.AudiobookProgress parseAudiobookProgress(JSONObject r) throws Exception {
+    JSONObject x = r.optJSONObject("audiobookProgress");
+    if (x == null) throw new Exception("Audiobook progress was not found.");
+    return new Models.AudiobookProgress(x);
+  }
+
+  Call audiobookProgress(Models.Server s, String id, Success<Object> ok, Failure bad) {
+    return request(
+        s,
+        "getAudiobookProgress",
+        Map.of("id", id),
+        Subsonic::parseAudiobookProgress,
+        ok,
+        bad);
+  }
+
+  Call saveAudiobookProgress(
+      Models.Server s,
+      String id,
+      String trackId,
+      long positionMs,
+      boolean completed,
+      Success<Object> ok,
+      Failure bad) {
+    return request(
+        s,
+        "saveAudiobookProgress",
+        Map.of(
+            "id", id,
+            "trackId", trackId,
+            "positionMs", Math.max(0, positionMs),
+            "completed", completed),
+        r -> r,
+        ok,
+        bad);
   }
 
   static List<Models.Song> parseSongsByGenre(JSONObject r) {
@@ -367,6 +542,26 @@ final class Subsonic {
               Models.parseArray(x == null ? null : x.opt("artist"), Models.Artist::new),
               Models.parseArray(x == null ? null : x.opt("album"), Models.Album::new),
               Models.parseArray(x == null ? null : x.opt("song"), Models.Song::new));
+        },
+        ok,
+        bad);
+  }
+
+  Call creditedSongs(
+      Models.Server s, String query, int offset, Success<Object> ok, Failure bad) {
+    return request(
+        s,
+        "search3",
+        Map.of(
+            "query", query,
+            "artistCount", 0,
+            "albumCount", 0,
+            "songCount", ARTIST_SONG_PAGE,
+            "songOffset", offset),
+        r -> {
+          JSONObject result = r.optJSONObject("searchResult3");
+          if (result == null) throw new Exception("Song search was not found.");
+          return Models.parseArray(result.opt("song"), Models.Song::new);
         },
         ok,
         bad);

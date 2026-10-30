@@ -1,0 +1,45 @@
+# Music PWA
+
+Installable, portrait-first Music client built from the existing React/Subsonic library. Its music and audiobook screens, queues, search, server profiles, and visualization share code with the web app. Music downloads and the audio session are PWA-specific.
+
+## Build and handoff
+
+From `Music/`:
+
+```sh
+bun install
+bun run pwa:build
+```
+
+**Give the contents of `Music/pwa/dist/` to the Navidrome agent.** Serve those files under `/pwa/` on the same trusted HTTPS origin as Navidrome's `/rest/` endpoints. For example, `https://music.example/pwa/` and `https://music.example/rest/ping.view` must be reachable on the same hostname. No extra reverse proxy or CORS is needed when Navidrome itself provides TLS and serves the static files.
+
+The server should:
+
+- Serve `/pwa/` and `/pwa/index.html` as HTML, and serve files in `/pwa/assets/`, `/pwa/icons/`, `/pwa/fonts/`, `/pwa/manifest.webmanifest`, and `/pwa/sw.js` with their actual MIME types.
+- Return `/pwa/index.html` for **browser navigations** to PWA paths such as `/pwa/albums/123` or `/pwa/audiobooks/123`; never replace missing asset, download, or `/rest/` responses with HTML.
+- Keep `/pwa/sw.js` and the HTML revalidatable, and allow long caching for fingerprinted `/pwa/assets/` files. Leave previously deployed hashed assets available long enough for an open player to finish.
+- Preserve Navidrome's `/rest/stream.view` requests, including authentication query parameters, `Range` requests, `206 Partial Content`, `Content-Range`, and playable audio MIME types. Artwork and audiobook progress endpoints must also remain available.
+- Present a certificate trusted by the phone. The installed PWA needs HTTPS; an HTTPS app cannot access an HTTP-only Navidrome server.
+
+The server address on the first-run setup screen defaults to the PWA's HTTPS origin. Browser-stored server profiles do not migrate from the native iOS app. Like the existing web app, the PWA keeps credentials in browser local storage on the device; use a trusted device and HTTPS.
+
+## Install on iPhone
+
+Visit `https://YOUR-HOST/pwa/` in Safari, use **Share → Add to Home Screen**, then launch Music from its new icon and connect the server. Saved music is local to that PWA installation. To test locally on this Mac, `bun run pwa:preview --host 127.0.0.1` serves the production build at `http://127.0.0.1:4173/pwa/`; iPhone testing requires the HTTPS deployment.
+
+## Playback and offline
+
+Music uses a single `HTMLAudioElement` kept alive as you browse. Audiobooks have a second persistent player; starting either one stops the other. Where supported, Media Session exposes metadata, artwork, play/pause, seeking, and next/previous on the lock screen. The service worker caches the app shell and downloaded music and serves saved MP3s with byte-range responses for seeking. Downloads can be saved/removed by song or album; Settings shows failures and lets you retry or clear them. Use **Library → Downloaded music only** to browse without a connection.
+
+The PWA also saves each server's playlist names and ordered song lists in IndexedDB while connected. In **Downloaded music only** mode, or when playlist requests fail, cached playlists remain available read-only. Playing one skips songs that are not downloaded while preserving the order and duplicate occurrences of saved songs. Reconnect to create, edit, delete, or add to playlists; caching a playlist does not download its audio.
+
+Lock-screen playback is **best effort** on iOS: the browser controls whether a Home Screen web app keeps playing or runs the next-track handler after locking or suspending the page. A service worker cannot run the audio player or finish downloads in the background, so keep the PWA open while saving albums. Verify uninterrupted playback, automatic transitions, audiobook progress, and remote controls on the actual phone. Browser storage can also be evicted by iOS when space is low; keep essential media backed up on the Navidrome server.
+
+## Checks
+
+```sh
+bun run lint
+bun run test
+bun run build
+bun run pwa:build
+```

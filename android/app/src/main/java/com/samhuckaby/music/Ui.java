@@ -470,10 +470,77 @@ final class Ui {
     }
   }
 
+  static final class PlaylistAdapter extends RecyclerView.Adapter<GenreHolder> {
+    private final List<Models.Playlist> playlists;
+    private final Runnable create;
+    private final CardClick<Models.Playlist> open;
+
+    PlaylistAdapter(List<Models.Playlist> playlists, Runnable create, CardClick<Models.Playlist> open) {
+      this.playlists = playlists;
+      this.create = create;
+      this.open = open;
+    }
+
+    public GenreHolder onCreateViewHolder(ViewGroup parent, int type) {
+      Context c = parent.getContext();
+      boolean grid = ((RecyclerView) parent).getLayoutManager() instanceof androidx.recyclerview.widget.GridLayoutManager;
+      LinearLayout box = new LinearLayout(c);
+      box.setOrientation(LinearLayout.VERTICAL);
+      box.setPadding(0, 0, dp(c, 13), 0);
+      box.setLayoutParams(new RecyclerView.LayoutParams(dp(c, 129), dp(c, 160)));
+      TextView circle = weighted(c, "", 30, INK, 700);
+      circle.setGravity(Gravity.CENTER);
+      box.addView(circle, new LinearLayout.LayoutParams(dp(c, 116), dp(c, 116)));
+      TextView title = weighted(c, "", 14, INK, 600);
+      title.setSingleLine();
+      title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+      LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(dp(c, 116), dp(c, 17));
+      tp.topMargin = dp(c, 11);
+      box.addView(title, tp);
+      TextView sub = text(c, "", 12, MUTED);
+      box.addView(sub, new LinearLayout.LayoutParams(dp(c, 116), dp(c, 16)));
+      return new GenreHolder(box, circle, title, sub, grid);
+    }
+
+    public void onBindViewHolder(GenreHolder holder, int position) {
+      Context c = holder.itemView.getContext();
+      if (position == 0) {
+        holder.circle.setText("+");
+        holder.circle.setTextColor(GOLD);
+        holder.circle.setBackground(background(Color.rgb(35, 31, 23), 58, GOLD_DARK, 1, c));
+        holder.title.setText("New playlist");
+        holder.sub.setText("Create your own");
+        holder.itemView.setContentDescription("Create playlist");
+        holder.itemView.setOnClickListener(v -> create.run());
+      } else {
+        Models.Playlist playlist = playlists.get(position - 1);
+        holder.circle.setText(PlaylistRules.initials(playlist.name));
+        holder.circle.setTextColor(INK);
+        holder.circle.setBackground(background(GenreRules.color(playlist.name), 58, c));
+        holder.title.setText(PlaylistRules.preview(playlist.name));
+        holder.sub.setText(playlist.songCount + (playlist.songCount == 1 ? " song" : " songs"));
+        holder.itemView.setContentDescription(playlist.name + ", " + holder.sub.getText());
+        holder.itemView.setOnClickListener(v -> open.click(playlist));
+      }
+      holder.circle.setElevation(dp(c, 8));
+      if (holder.grid) {
+        int rows = (getItemCount() + 6) / 7, row = position / 7;
+        holder.itemView.getLayoutParams().height = dp(c, row < rows - 1 ? 180 : 160);
+        holder.itemView.requestLayout();
+      }
+    }
+
+    public int getItemCount() { return playlists.size() + 1; }
+  }
+
   interface SongActions {
     void play(List<Models.Song> list, int index);
 
     void add(Models.Song song);
+
+    default void addToPlaylist(Models.Song song) {}
+
+    default boolean playlistAvailable() { return false; }
 
     boolean full();
 
@@ -607,14 +674,14 @@ final class Ui {
       View anchor, List<Models.Song> songs, int index, SongActions actions) {
     Context c = anchor.getContext();
     LinearLayout menu = popupBody(c);
-    TextView play = popupItem(c, "Play", false, true, R.drawable.ic_play),
-        add =
-            popupItem(
-                c,
-                actions.full() ? "Queue full (200)" : "Add to queue",
-                false,
-                !actions.full(),
-                R.drawable.ic_list_plus);
+    TextView add =
+        popupItem(
+            c,
+            actions.full() ? "Queue full (200)" : "Add to queue",
+            false,
+            !actions.full(),
+            R.drawable.ic_list_plus);
+    TextView playlist = popupItem(c, "Add to playlist", false, actions.playlistAvailable(), R.drawable.ic_list_plus);
     Models.Song song = songs.get(index);
     String state = actions.offlineState(song);
     String offlineLabel =
@@ -630,20 +697,19 @@ final class Ui {
             OfflineStore.SAVED.equals(state),
             !pending,
             OfflineStore.SAVED.equals(state) ? R.drawable.ic_trash : R.drawable.ic_download);
-    menu.addView(play);
     menu.addView(add);
+    menu.addView(playlist);
     menu.addView(offline);
     PopupWindow pop = popup(c, menu);
-    play.setOnClickListener(
-        v -> {
-          actions.play(songs, index);
-          pop.dismiss();
-        });
     add.setOnClickListener(
         v -> {
           actions.add(songs.get(index));
           pop.dismiss();
         });
+    playlist.setOnClickListener(v -> {
+      actions.addToPlaylist(song);
+      pop.dismiss();
+    });
     offline.setOnClickListener(
         v -> {
           if (OfflineStore.SAVED.equals(state)) actions.removeOffline(song);
@@ -690,6 +756,10 @@ final class Ui {
     void remove(int absolute);
 
     void move(int absolute, int direction);
+
+    default void addToPlaylist(int absolute) {}
+
+    default boolean playlistAvailable() { return false; }
   }
 
   static final class QueueAdapter extends RecyclerView.Adapter<QueueHolder> {
@@ -801,13 +871,16 @@ final class Ui {
       View anchor, int absolute, boolean first, boolean last, QueueActions actions) {
     Context c = anchor.getContext();
     LinearLayout menu = popupBody(c);
-    TextView remove = popupItem(c, "Remove", true, true, R.drawable.ic_trash),
+    TextView playlist = popupItem(c, "Add to playlist", false, actions.playlistAvailable(), R.drawable.ic_list_plus),
+        remove = popupItem(c, "Remove", true, true, R.drawable.ic_trash),
         up = popupItem(c, "Move up", false, !first, R.drawable.ic_arrow_up),
         down = popupItem(c, "Move down", false, !last, R.drawable.ic_arrow_down);
+    menu.addView(playlist);
     menu.addView(remove);
     menu.addView(up);
     menu.addView(down);
     PopupWindow pop = popup(c, menu);
+    playlist.setOnClickListener(v -> { actions.addToPlaylist(absolute); pop.dismiss(); });
     remove.setOnClickListener(
         v -> {
           actions.remove(absolute);

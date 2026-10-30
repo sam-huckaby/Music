@@ -41,6 +41,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -73,6 +74,7 @@ public final class MainActivity extends android.app.Activity
   private final Handler main = new Handler(Looper.getMainLooper());
   private ServerStore store;
   private Subsonic api;
+  private AudiobookPlayer audiobookPlayer;
   private ImageLoader images;
   private OfflineStore offline;
   private NetworkMonitor networkMonitor;
@@ -81,7 +83,6 @@ public final class MainActivity extends android.app.Activity
   private DrawerLayout drawer;
   private FrameLayout content, mini;
   private LinearLayout queuePanel;
-  private Spinner serverSpinner;
   private int generation;
   private final ArrayList<Subsonic.Call> calls = new ArrayList<>();
   private TextView miniTitle, miniArtist, nowTime, nowRemaining, nowError, topSearchLabel;
@@ -98,6 +99,9 @@ public final class MainActivity extends android.app.Activity
       topSettings;
   private ProgressBar miniLoading, nowLoading;
   private SeekBar nowSeek;
+  private SeekBar audiobookSeek;
+  private TextView audiobookTime, audiobookRemaining, audiobookChapter, audiobookError;
+  private ImageButton audiobookPlay;
   private View miniProgress, topSearch;
   private FrameLayout visualizationOverlay;
   private MediaPlayer visualizationPlayer;
@@ -107,13 +111,15 @@ public final class MainActivity extends android.app.Activity
   private final Runnable pendingToggle = this::runPendingToggle;
   private RecyclerView queueList;
   private Ui.QueueAdapter queueAdapter;
-  private String screen = "home", miniArtworkIdentity;
+  private String screen = "home", library = "Music", miniArtworkIdentity;
   private long boundQueueRevision = -1, nowOccurrence = -1;
   private Route currentRoute = new Route("home", null, 0),
       nowReturnRoute,
       restoredRoute;
   private final ArrayDeque<Route> detailBackStack = new ArrayDeque<>();
+  private PlaylistEdit playlistEdit;
   private boolean bound, initialized, bindingRequested, offlineMode;
+  private volatile boolean destroyed;
   private final BroadcastReceiver offlineChanges =
       new BroadcastReceiver() {
         @Override
@@ -159,6 +165,23 @@ public final class MainActivity extends android.app.Activity
     Ui.calibrate(this);
     store = new ServerStore(this);
     api = new Subsonic();
+    audiobookPlayer =
+        new AudiobookPlayer(
+            this,
+            api,
+            new AudiobookPlayer.Listener() {
+              public void changed() {
+                runOnUiThread(() -> refreshAudiobookPlayer());
+              }
+
+              public void error(String message) {
+                runOnUiThread(
+                    () -> {
+                      if (audiobookError != null) audiobookError.setText(message);
+                      else Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                    });
+              }
+            });
     offline = new OfflineStore(this);
     images = new ImageLoader(offline);
     offlineMode = !NetworkMonitor.connected(this);
@@ -191,7 +214,8 @@ public final class MainActivity extends android.app.Activity
         state == null
             ? new Route("home", null, 0)
             : new Route(
-                state.getString("screen", "home"), state.getString("id"), state.getInt("page", 0));
+                 state.getString("screen", "home"), state.getString("id"), state.getInt("page", 0));
+    library = state == null ? "Music" : state.getString("library", "Music");
     FrameLayout loading = new FrameLayout(this);
     loading.setBackgroundColor(Ui.BG);
     setContentView(loading);
@@ -211,6 +235,7 @@ public final class MainActivity extends android.app.Activity
     out.putString("screen", currentRoute.screen());
     out.putString("id", currentRoute.id());
     out.putInt("page", currentRoute.page());
+    out.putString("library", library);
   }
 
   private void immersive() {
@@ -265,7 +290,8 @@ public final class MainActivity extends android.app.Activity
     FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(-1, Ui.dp(this, 64), Gravity.BOTTOM);
     mp.setMargins(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 8));
     app.addView(mini, mp);
-    buildMini();
+    if (musicMode()) buildMini();
+    else mini.setVisibility(View.GONE);
     queuePanel = new LinearLayout(this);
     queuePanel.setOrientation(LinearLayout.VERTICAL);
     queuePanel.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 18));
@@ -285,54 +311,18 @@ public final class MainActivity extends android.app.Activity
     bar.setBackground(Ui.background(Color.rgb(17, 17, 15), 0, Ui.LINE, 1, this));
     LinearLayout brand = new LinearLayout(this);
     brand.setGravity(Gravity.CENTER_VERTICAL);
-    brand.setContentDescription("Music home");
+    brand.setContentDescription(library + " home");
     brand.setOnClickListener(v -> show("home"));
     TextView mark = brandMark(34);
     brand.addView(mark, new LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)));
-    TextView word = Ui.heading(this, "Music", 23);
+    TextView word = Ui.heading(this, library, 23);
     LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(-2, -1);
     wp.leftMargin = Ui.dp(this, 11);
     brand.addView(word, wp);
-    bar.addView(brand, new LinearLayout.LayoutParams(Ui.dp(this, 143), -1));
-    FrameLayout picker = new FrameLayout(this);
-    serverSpinner = new Spinner(this, Spinner.MODE_DROPDOWN);
-    serverSpinner.setPadding(Ui.dp(this, 13), 0, Ui.dp(this, 35), 0);
-    serverSpinner.setPopupBackgroundDrawable(
-        Ui.background(Ui.SURFACE, 8, Color.rgb(55, 54, 48), 1, this));
-    serverSpinner.setBackground(Ui.background(Ui.SURFACE, 8, Ui.LINE, 1, this));
-    serverSpinner.setContentDescription("Active server");
-    refreshSpinner();
-    serverSpinner.setOnItemSelectedListener(
-        new android.widget.AdapterView.OnItemSelectedListener() {
-          public void onNothingSelected(android.widget.AdapterView<?> p) {}
-
-          public void onItemSelected(
-              android.widget.AdapterView<?> p, View v, int position, long id) {
-            List<Models.Server> all = store.all();
-            if (position < all.size()
-                && store.active() != null
-                && !all.get(position).id.equals(store.active().id)) {
-              store.select(all.get(position).id);
-              showStoreError();
-              cancelCalls();
-              images.clear();
-              player.setServer(store.active());
-              buildShell("home");
-            }
-          }
-        });
-    picker.addView(serverSpinner, new FrameLayout.LayoutParams(-1, -1));
-    ImageView down = new ImageView(this);
-    down.setImageResource(R.drawable.ic_chevron_down);
-    down.setPadding(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
-    FrameLayout.LayoutParams dp =
-        new FrameLayout.LayoutParams(
-            Ui.dp(this, 22), Ui.dp(this, 22), Gravity.END | Gravity.CENTER_VERTICAL);
-    dp.rightMargin = Ui.dp(this, 8);
-    picker.addView(down, dp);
-    bar.addView(picker, new LinearLayout.LayoutParams(Ui.dp(this, 160), Ui.dp(this, 40)));
+    bar.addView(brand, new LinearLayout.LayoutParams(Ui.dp(this, musicMode() ? 143 : 190), -1));
     View spacer = new View(this);
     bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+    bar.addView(libraryPicker(), new LinearLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 40)));
     LinearLayout search = new LinearLayout(this);
     search.setGravity(Gravity.CENTER);
     search.setPadding(Ui.dp(this, 13), 0, Ui.dp(this, 13), 0);
@@ -353,6 +343,70 @@ public final class MainActivity extends android.app.Activity
     bar.addView(topSettings, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
     updateTopNav();
     return bar;
+  }
+
+  private View libraryPicker() {
+    FrameLayout picker = new FrameLayout(this);
+    picker.setBackground(Ui.background(Ui.SURFACE, 8, Ui.LINE, 1, this));
+    picker.setContentDescription("Library type, " + library);
+    picker.setClickable(true);
+    picker.setFocusable(true);
+    TextView label = Ui.weighted(this, library, 13, Ui.MUTED, 400);
+    label.setGravity(Gravity.CENTER_VERTICAL);
+    label.setPadding(Ui.dp(this, 13), 0, Ui.dp(this, 35), 0);
+    picker.addView(label, new FrameLayout.LayoutParams(-1, -1));
+    ImageView down = new ImageView(this);
+    down.setImageResource(R.drawable.ic_chevron_down);
+    down.setPadding(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
+    FrameLayout.LayoutParams downParams =
+        new FrameLayout.LayoutParams(
+            Ui.dp(this, 22), Ui.dp(this, 22), Gravity.END | Gravity.CENTER_VERTICAL);
+    downParams.rightMargin = Ui.dp(this, 8);
+    picker.addView(down, downParams);
+    picker.setOnClickListener(v -> showLibraryMenu(picker));
+    return picker;
+  }
+
+  private void showLibraryMenu(View anchor) {
+    LinearLayout menu = new LinearLayout(this);
+    menu.setOrientation(LinearLayout.VERTICAL);
+    menu.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
+    menu.setBackground(
+        Ui.background(Color.rgb(39, 39, 32), 10, Color.argb(33, 255, 255, 255), 1, this));
+    PopupWindow popup =
+        new PopupWindow(menu, Ui.dp(this, 150), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+    popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    popup.setElevation(Ui.dp(this, 18));
+    popup.setOutsideTouchable(true);
+    for (String option : List.of("Music", "Audiobooks")) {
+      boolean selected = option.equals(library);
+      TextView item = Ui.weighted(this, option, 13, selected ? Ui.GOLD : Ui.INK, 500);
+      item.setGravity(Gravity.CENTER_VERTICAL);
+      item.setPadding(Ui.dp(this, 11), 0, Ui.dp(this, 11), 0);
+      item.setBackground(
+          Ui.ripple(
+              this,
+              selected ? Color.argb(20, 230, 184, 92) : Color.TRANSPARENT,
+              7,
+              Color.TRANSPARENT));
+      item.setOnClickListener(
+          v -> {
+            popup.dismiss();
+            selectLibrary(option);
+          });
+      menu.addView(item, new LinearLayout.LayoutParams(-1, Ui.dp(this, 44)));
+    }
+    popup.showAsDropDown(anchor, 0, Ui.dp(this, 6));
+  }
+
+  private void selectLibrary(String selected) {
+    if (selected.equals(library)) return;
+    library = selected;
+    if (musicMode()) audiobookPlayer.pause();
+    else pauseMusic();
+    detailBackStack.clear();
+    cancelCalls();
+    buildShell("home");
   }
 
   private View offlineBanner() {
@@ -403,38 +457,6 @@ public final class MainActivity extends android.app.Activity
     return mark;
   }
 
-  private void refreshSpinner() {
-    List<String> names = new ArrayList<>();
-    int selected = 0;
-    for (int i = 0; i < store.all().size(); i++) {
-      Models.Server s = store.all().get(i);
-      names.add(s.name);
-      if (store.active() != null && s.id.equals(store.active().id)) selected = i;
-    }
-    ArrayAdapter<String> a =
-        new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names) {
-          @Override
-          public View getView(int position, View convert, ViewGroup parent) {
-            TextView t = (TextView) super.getView(position, convert, parent);
-            t.setTextColor(Ui.MUTED);
-            t.setTextSize(TypedValue.COMPLEX_UNIT_PX, Ui.px(13));
-            t.setTypeface(Ui.sans(MainActivity.this, 400));
-            return t;
-          }
-
-          @Override
-          public View getDropDownView(int position, View convert, ViewGroup parent) {
-            TextView t = (TextView) super.getDropDownView(position, convert, parent);
-            t.setTextColor(Ui.INK);
-            t.setBackgroundColor(Ui.SURFACE);
-            t.setTypeface(Ui.sans(MainActivity.this, 400));
-            return t;
-          }
-        };
-    serverSpinner.setAdapter(a);
-    serverSpinner.setSelection(selected);
-  }
-
   private void show(String destination) {
     if (destination.equals("now") && !screen.equals("now")) nowReturnRoute = currentRoute;
     if (!destination.equals("now")) detailBackStack.clear();
@@ -443,9 +465,19 @@ public final class MainActivity extends android.app.Activity
     content.removeAllViews();
     switch (destination) {
       case "search" -> showSearch();
-      case "artists" -> showArtists(0);
-      case "albums" -> showAlbums(0);
-      case "genres" -> showGenres(0);
+      case "artists" -> {
+        if (musicMode()) showArtists(0);
+        else showAudiobookAuthors(0);
+      }
+      case "albums" -> {
+        if (musicMode()) showAlbums(0);
+        else showAudiobooks(0, null);
+      }
+      case "genres" -> {
+        if (musicMode()) showGenres(0);
+        else showAudiobookGenres(0);
+      }
+      case "playlists" -> showPlaylists();
       case "settings" -> showSettings();
       case "now" -> showNowPlaying();
       default -> showHome();
@@ -453,7 +485,16 @@ public final class MainActivity extends android.app.Activity
   }
 
   private void setScreen(String destination) {
+    if (screen.equals("audiobook") && !destination.equals("audiobook")) audiobookPlayer.pause();
     screen = destination;
+    if (!destination.equals("audiobook")) {
+      audiobookSeek = null;
+      audiobookTime = null;
+      audiobookRemaining = null;
+      audiobookChapter = null;
+      audiobookError = null;
+      audiobookPlay = null;
+    }
     updateTopNav();
     refreshMiniVisibility();
   }
@@ -461,7 +502,7 @@ public final class MainActivity extends android.app.Activity
   private void refreshMiniVisibility() {
     if (mini == null) return;
     mini.setVisibility(
-        Ui.miniPlayerVisible(screen, queue != null && queue.current() != null)
+        musicMode() && Ui.miniPlayerVisible(screen, queue != null && queue.current() != null)
             ? View.VISIBLE
             : View.GONE);
   }
@@ -479,6 +520,12 @@ public final class MainActivity extends android.app.Activity
   }
 
   private void cancelCalls() {
+    if (!screen.equals("playlistEdit") && !screen.equals("playlistNew") && playlistEdit != null) {
+      if (playlistEdit.nameTimer != null) main.removeCallbacks(playlistEdit.nameTimer);
+      if (playlistEdit.searchTimer != null) main.removeCallbacks(playlistEdit.searchTimer);
+      if (playlistEdit.searchCall != null) playlistEdit.searchCall.cancel();
+      playlistEdit = null;
+    }
     generation++;
     for (Subsonic.Call c : calls) c.cancel();
     calls.clear();
@@ -514,7 +561,138 @@ public final class MainActivity extends android.app.Activity
     return store.active();
   }
 
+  private boolean musicMode() {
+    return !"Audiobooks".equals(library);
+  }
+
+  private void musicArtists(
+      int g, java.util.function.Consumer<List<Models.Artist>> complete, Subsonic.Failure failure) {
+    track(
+        api.artists(
+            server(),
+            ok(g, (List<Models.Artist> artists) -> filterMusicArtists(g, artists, complete)),
+            failure));
+  }
+
+  private void filterMusicArtists(
+      int g, List<Models.Artist> artists, java.util.function.Consumer<List<Models.Artist>> complete) {
+    if (artists.isEmpty()) {
+      complete.accept(artists);
+      return;
+    }
+    track(
+        api.audiobookAuthors(
+            server(),
+            ok(
+                g,
+                (List<Models.Artist> authors) ->
+                    nextMusicArtist(g, artists, authors, new ArrayList<>(), 0, complete)),
+            ignored -> main.post(() -> {
+              if (g == generation) complete.accept(artists);
+            })));
+  }
+
+  private void nextMusicArtist(
+      int g,
+      List<Models.Artist> artists,
+      List<Models.Artist> authors,
+      ArrayList<Models.Artist> included,
+      int index,
+      java.util.function.Consumer<List<Models.Artist>> complete) {
+    if (g != generation) return;
+    if (index == artists.size()) {
+      complete.accept(List.copyOf(included));
+      return;
+    }
+    Models.Artist artist = artists.get(index);
+    Runnable next = () -> main.post(() -> nextMusicArtist(g, artists, authors, included, index + 1, complete));
+    Models.Artist author = MusicArtistRules.matchingAuthor(artist, authors);
+    if (author == null) {
+      included.add(artist);
+      next.run();
+      return;
+    }
+    Runnable keep = () -> {
+      included.add(artist);
+      next.run();
+    };
+    track(
+        api.artist(
+            server(),
+            artist.id,
+            ok(
+                g,
+                (Subsonic.ArtistResult details) ->
+                    collectBookIds(
+                        g,
+                        author.id,
+                        0,
+                        new HashSet<>(),
+                        bookIds -> {
+                          if (MusicArtistRules.hasMusicAlbum(details.albums(), bookIds)) keep.run();
+                          else searchMusicCredits(
+                              g, artist, bookIds, 0, credited -> {
+                                if (credited) included.add(artist);
+                                next.run();
+                              });
+                        },
+                        keep)),
+            ignored -> main.post(() -> {
+              if (g == generation) keep.run();
+            })));
+  }
+
+  private void collectBookIds(
+      int g,
+      String authorId,
+      int offset,
+      Set<String> bookIds,
+      java.util.function.Consumer<Set<String>> complete,
+      Runnable unavailable) {
+    track(
+        api.audiobookAuthor(
+            server(),
+            authorId,
+            40,
+            offset,
+            ok(g, (Subsonic.ArtistResult page) -> {
+              for (Models.Album book : page.albums()) bookIds.add(book.id);
+              if (page.albums().size() < 40) complete.accept(bookIds);
+              else if (offset + 40 >= 2000) unavailable.run();
+              else collectBookIds(g, authorId, offset + 40, bookIds, complete, unavailable);
+            }),
+            ignored -> main.post(() -> {
+              if (g == generation) unavailable.run();
+            })));
+  }
+
+  private void searchMusicCredits(
+      int g,
+      Models.Artist artist,
+      Set<String> bookIds,
+      int offset,
+      java.util.function.Consumer<Boolean> complete) {
+    track(
+        api.creditedSongs(
+            server(),
+            artist.name,
+            offset,
+            ok(g, (List<Models.Song> songs) -> {
+              if (MusicArtistRules.hasMusicCredit(songs, artist.id, bookIds)) complete.accept(true);
+              else if (songs.size() < Subsonic.ARTIST_SONG_PAGE) complete.accept(false);
+              else if (offset + Subsonic.ARTIST_SONG_PAGE >= 2000) complete.accept(true);
+              else searchMusicCredits(g, artist, bookIds, offset + Subsonic.ARTIST_SONG_PAGE, complete);
+            }),
+            ignored -> main.post(() -> {
+              if (g == generation) complete.accept(true);
+            })));
+  }
+
   private void showHome() {
+    if (!musicMode()) {
+      showAudiobookHome();
+      return;
+    }
     currentRoute = new Route("home", null, 0);
     ScrollView scroll = scroll();
     LinearLayout page = page(true);
@@ -523,7 +701,9 @@ public final class MainActivity extends android.app.Activity
     LinearLayout recent = homeSection(page, "Recently played", "albums"),
         artists = homeSection(page, "Across your library", "artists"),
         genres = homeSection(page, "Pick a genre", "genres"),
+        playlists = homeSection(page, "Playlists", "playlists"),
         newest = homeSection(page, "New to the shelf", "albums");
+    fillPlaylistCards(playlists, offline.cachedPlaylists(server()));
     if (offlineMode) {
       List<Models.Album> saved = offline.albums(server());
       List<Models.Artist> savedArtists = offline.artists(server());
@@ -567,12 +747,9 @@ public final class MainActivity extends android.app.Activity
                   });
               homeFail(g, page, retry).accept(message);
             }));
-    track(
-        api.artists(
-            server(),
-            ok(
-                g,
-                (List<Models.Artist> x) -> {
+    musicArtists(
+        g,
+        (List<Models.Artist> x) -> {
                   if (x.size() > 16) {
                     ArrayList<Models.Artist> spread = new ArrayList<>();
                     double step = x.size() / 16d;
@@ -580,8 +757,8 @@ public final class MainActivity extends android.app.Activity
                     x = spread;
                   }
                   fillCards(artists, x, true);
-                }),
-            homeFail(g, page, retry)));
+        },
+        homeFail(g, page, retry));
     track(
         api.genres(
             server(),
@@ -592,6 +769,12 @@ public final class MainActivity extends android.app.Activity
                   renderGenres.run();
                 }),
             homeFail(g, page, retry)));
+    Models.Server playlistServer = server();
+    track(api.playlists(playlistServer, ok(g, (List<Models.Playlist> values) -> {
+      offline.cachePlaylists(playlistServer, values);
+      fillPlaylistCards(playlists, values);
+      cachePlaylistEntries(playlistServer, values, 0);
+    }), homeFail(g, page, retry)));
     track(
         api.albums(
             server(),
@@ -600,6 +783,333 @@ public final class MainActivity extends android.app.Activity
             0,
             ok(g, (List<Models.Album> x) -> fillCards(newest, x, false)),
             homeFail(g, page, retry)));
+  }
+
+  private void showAudiobookHome() {
+    currentRoute = new Route("home", null, 0);
+    ScrollView scroll = scroll();
+    LinearLayout page = page(true);
+    scroll.addView(page);
+    content.addView(scroll);
+    LinearLayout recent = homeSection(page, "Recently played", "albums"),
+        authors = homeSection(page, "Across your library", "artists"),
+        genres = homeSection(page, "Pick a genre", "genres"),
+        newest = homeSection(page, "New to the shelf", "albums");
+    if (offlineMode) {
+      page.addView(
+          errorPanel("Audiobooks require a connection to your Navidrome server.", null), 0);
+      recent.removeAllViews();
+      authors.removeAllViews();
+      genres.removeAllViews();
+      newest.removeAllViews();
+      return;
+    }
+    int g = guard();
+    Runnable retry = () -> show("home");
+    track(
+        api.audiobooks(
+            server(),
+            "recent",
+            16,
+            0,
+            null,
+            ok(g, (List<Models.Album> x) -> fillAudiobookCards(recent, x)),
+            homeFail(g, page, retry)));
+    track(
+        api.audiobookAuthors(
+            server(),
+            ok(
+                g,
+                (List<Models.Artist> x) ->
+                    fillAudiobookAuthorCards(authors, x.subList(0, Math.min(16, x.size())))),
+            homeFail(g, page, retry)));
+    track(
+        api.audiobookGenres(
+            server(),
+            ok(
+                g,
+                (List<Models.Genre> x) ->
+                    fillAudiobookGenreCards(genres, x.subList(0, Math.min(16, x.size())))),
+            homeFail(g, page, retry)));
+    track(
+        api.audiobooks(
+            server(),
+            "newest",
+            16,
+            0,
+            null,
+            ok(g, (List<Models.Album> x) -> fillAudiobookCards(newest, x)),
+            homeFail(g, page, retry)));
+  }
+
+  private void fillAudiobookCards(LinearLayout holder, List<Models.Album> books) {
+    RecyclerView list = new RecyclerView(this);
+    list.setLayoutManager(new LinearLayoutManager(this, RecyclerView.HORIZONTAL, false));
+    list.setAdapter(
+        new Ui.CardAdapter<>(
+            books,
+            images,
+            api,
+            server(),
+            false,
+            store.reducedArtwork(),
+            book -> {
+              detailBackStack.addLast(currentRoute);
+              showAudiobook(book.id);
+            }));
+    holder.removeAllViews();
+    holder.addView(list, new LinearLayout.LayoutParams(-1, -1));
+  }
+
+  private void fillAudiobookAuthorCards(LinearLayout holder, List<Models.Artist> authors) {
+    RecyclerView list = new RecyclerView(this);
+    list.setLayoutManager(new LinearLayoutManager(this, RecyclerView.HORIZONTAL, false));
+    list.setAdapter(
+        new Ui.CardAdapter<>(
+            authors,
+            images,
+            api,
+            server(),
+            true,
+            store.reducedArtwork(),
+            author -> {
+              detailBackStack.addLast(currentRoute);
+              showAudiobookAuthor(author.id, 0);
+            }));
+    holder.removeAllViews();
+    holder.addView(list, new LinearLayout.LayoutParams(-1, -1));
+  }
+
+  private void fillAudiobookGenreCards(LinearLayout holder, List<Models.Genre> genres) {
+    RecyclerView list = new RecyclerView(this);
+    list.setLayoutManager(new LinearLayoutManager(this, RecyclerView.HORIZONTAL, false));
+    list.setAdapter(
+        new Ui.GenreAdapter(
+            genres,
+            genre -> {
+              detailBackStack.addLast(currentRoute);
+              showAudiobookGenre(genre.value, genre.name, 0);
+            }));
+    holder.removeAllViews();
+    holder.addView(list, new LinearLayout.LayoutParams(-1, -1));
+  }
+
+  private void showAudiobooks(int pageNumber, String genre) {
+    setScreen(genre == null ? "bookAlbums" : "bookGenre");
+    int selected = Math.max(0, pageNumber);
+    currentRoute = new Route(genre == null ? "bookAlbums" : "bookGenre", genre, selected);
+    cancelCalls();
+    content.removeAllViews();
+    ScrollView scroll = scroll();
+    LinearLayout page = page(true);
+    scroll.addView(page);
+    content.addView(scroll);
+    String title = genre == null ? "Audiobooks" : audiobookGenreLabel(genre);
+    page.addView(
+        libraryHeading(title, genre == null ? "Alphabetical collection" : "Audiobook genre"),
+        new LinearLayout.LayoutParams(-1, Ui.dp(this, 94)));
+    ProgressBar loading = progress(page, "Opening the audiobook shelves...");
+    RecyclerView grid = grid();
+    page.addView(grid, new LinearLayout.LayoutParams(-1, Ui.dp(this, Ui.gridHeight(0))));
+    addPagedBookControls(page, selected, false, p -> showAudiobooks(p, genre), controls -> {
+      int g = guard();
+      track(
+          api.audiobooks(
+              server(),
+              genre == null ? "alphabeticalByName" : "byGenre",
+              LIBRARY_PAGE_SIZE + 1,
+              selected * LIBRARY_PAGE_SIZE,
+              genre,
+              ok(
+                  g,
+                  (List<Models.Album> values) -> {
+                    page.removeView(loading);
+                    int count = Math.min(LIBRARY_PAGE_SIZE, values.size());
+                    grid.setAdapter(audiobookGridAdapter(values.subList(0, count)));
+                    setGridHeight(grid, count);
+                    controls.accept(values.size() > LIBRARY_PAGE_SIZE);
+                  }),
+              fail(g, page)));
+    });
+  }
+
+  private Ui.CardAdapter<Models.Album> audiobookGridAdapter(List<Models.Album> books) {
+    return new Ui.CardAdapter<>(
+        new ArrayList<>(books),
+        images,
+        api,
+        server(),
+        false,
+        store.reducedArtwork(),
+        book -> {
+          detailBackStack.addLast(currentRoute);
+          showAudiobook(book.id);
+        });
+  }
+
+  private interface PageLoader {
+    void load(java.util.function.Consumer<Boolean> hasNext);
+  }
+
+  private void addPagedBookControls(
+      LinearLayout page,
+      int selected,
+      boolean ignored,
+      java.util.function.IntConsumer select,
+      PageLoader loader) {
+    LinearLayout controls = new LinearLayout(this);
+    controls.setGravity(Gravity.CENTER);
+    Button previous = Ui.button(this, "Previous", false), next = Ui.button(this, "Next", false);
+    setPaginationEnabled(previous, selected > 0);
+    setPaginationEnabled(next, false);
+    previous.setOnClickListener(v -> select.accept(selected - 1));
+    next.setOnClickListener(v -> select.accept(selected + 1));
+    controls.addView(previous, new LinearLayout.LayoutParams(Ui.dp(this, 118), Ui.dp(this, 46)));
+    TextView number = Ui.text(this, "Page " + (selected + 1), 12, Ui.MUTED);
+    number.setGravity(Gravity.CENTER);
+    controls.addView(number, new LinearLayout.LayoutParams(Ui.dp(this, 92), Ui.dp(this, 46)));
+    controls.addView(next, new LinearLayout.LayoutParams(Ui.dp(this, 105), Ui.dp(this, 46)));
+    page.addView(controls, new LinearLayout.LayoutParams(-1, Ui.dp(this, 74)));
+    loader.load(hasNext -> setPaginationEnabled(next, hasNext));
+  }
+
+  private void showAudiobookAuthors(int pageNumber) {
+    setScreen("bookAuthors");
+    cancelCalls();
+    content.removeAllViews();
+    ScrollView scroll = scroll();
+    LinearLayout page = page(true);
+    scroll.addView(page);
+    content.addView(scroll);
+    page.addView(
+        libraryHeading("Authors", "Audiobook authors"),
+        new LinearLayout.LayoutParams(-1, Ui.dp(this, 94)));
+    ProgressBar loading = progress(page, "Opening the author index...");
+    int g = guard();
+    track(
+        api.audiobookAuthors(
+            server(),
+            ok(
+                g,
+                (List<Models.Artist> values) -> {
+                  page.removeView(loading);
+                  int last = Math.max(0, (values.size() - 1) / LIBRARY_PAGE_SIZE);
+                  int selected = Math.max(0, Math.min(pageNumber, last));
+                  currentRoute = new Route("bookAuthors", null, selected);
+                  int from = Math.min(values.size(), selected * LIBRARY_PAGE_SIZE);
+                  int to = Math.min(values.size(), from + LIBRARY_PAGE_SIZE);
+                  RecyclerView grid = grid();
+                  grid.setAdapter(
+                      new Ui.CardAdapter<>(
+                          new ArrayList<>(values.subList(from, to)),
+                          images,
+                          api,
+                          server(),
+                          true,
+                          store.reducedArtwork(),
+                          author -> {
+                            detailBackStack.addLast(currentRoute);
+                            showAudiobookAuthor(author.id, 0);
+                          }));
+                  page.addView(
+                      grid, new LinearLayout.LayoutParams(-1, Ui.dp(this, Ui.gridHeight(to - from))));
+                  addOfflinePagination(page, selected, last, this::showAudiobookAuthors);
+                }),
+            fail(g, page)));
+  }
+
+  private void showAudiobookAuthor(String id, int pageNumber) {
+    setScreen("bookAuthor");
+    if (detailBackStack.isEmpty()) detailBackStack.addLast(new Route("bookAuthors", null, 0));
+    int selected = Math.max(0, pageNumber);
+    currentRoute = new Route("bookAuthor", id, selected);
+    cancelCalls();
+    content.removeAllViews();
+    ScrollView scroll = scroll();
+    LinearLayout page = page(true);
+    scroll.addView(page);
+    content.addView(scroll);
+    page.addView(backButton());
+    ProgressBar loading = progress(page, "Finding this author...");
+    int g = guard();
+    track(
+        api.audiobookAuthor(
+            server(),
+            id,
+            LIBRARY_PAGE_SIZE + 1,
+            selected * LIBRARY_PAGE_SIZE,
+            ok(
+                g,
+                (Subsonic.ArtistResult result) -> {
+                  page.removeView(loading);
+                  LinearLayout hero = column();
+                  hero.setPadding(Ui.dp(this, 44), Ui.dp(this, 18), Ui.dp(this, 44), Ui.dp(this, 24));
+                  hero.addView(Ui.eyebrow(this, "Audiobook author"));
+                  hero.addView(
+                      Ui.heading(this, result.artist().name, 50),
+                      new LinearLayout.LayoutParams(-1, Ui.dp(this, 62)));
+                  page.addView(hero, new LinearLayout.LayoutParams(-1, Ui.dp(this, 115)));
+                  int count = Math.min(LIBRARY_PAGE_SIZE, result.albums().size());
+                  RecyclerView grid = grid();
+                  grid.setAdapter(audiobookGridAdapter(result.albums().subList(0, count)));
+                  page.addView(
+                      grid, new LinearLayout.LayoutParams(-1, Ui.dp(this, Ui.gridHeight(count))));
+                  addPagedBookControls(
+                      page,
+                      selected,
+                      false,
+                      p -> showAudiobookAuthor(id, p),
+                      hasNext -> hasNext.accept(result.albums().size() > LIBRARY_PAGE_SIZE));
+                }),
+            fail(g, page)));
+  }
+
+  private void showAudiobookGenres(int pageNumber) {
+    setScreen("bookGenres");
+    cancelCalls();
+    content.removeAllViews();
+    ScrollView scroll = scroll();
+    LinearLayout page = page(true);
+    scroll.addView(page);
+    content.addView(scroll);
+    page.addView(
+        libraryHeading("Genres", "Audiobook subjects"),
+        new LinearLayout.LayoutParams(-1, Ui.dp(this, 94)));
+    ProgressBar loading = progress(page, "Opening the genre index...");
+    int g = guard();
+    track(
+        api.audiobookGenres(
+            server(),
+            ok(
+                g,
+                (List<Models.Genre> values) -> {
+                  page.removeView(loading);
+                  int last = Math.max(0, (values.size() - 1) / LIBRARY_PAGE_SIZE);
+                  int selected = Math.max(0, Math.min(pageNumber, last));
+                  currentRoute = new Route("bookGenres", null, selected);
+                  int from = Math.min(values.size(), selected * LIBRARY_PAGE_SIZE);
+                  int to = Math.min(values.size(), from + LIBRARY_PAGE_SIZE);
+                  RecyclerView grid = grid();
+                  grid.setAdapter(
+                      new Ui.GenreAdapter(
+                          new ArrayList<>(values.subList(from, to)),
+                          genre -> {
+                            detailBackStack.addLast(currentRoute);
+                            showAudiobookGenre(genre.value, genre.name, 0);
+                          }));
+                  page.addView(
+                      grid, new LinearLayout.LayoutParams(-1, Ui.dp(this, Ui.gridHeight(to - from))));
+                  addOfflinePagination(page, selected, last, this::showAudiobookGenres);
+                }),
+            fail(g, page)));
+  }
+
+  private void showAudiobookGenre(String value, String label, int pageNumber) {
+    showAudiobooks(pageNumber, value);
+  }
+
+  private String audiobookGenreLabel(String value) {
+    return "__audiobook_uncategorized__".equals(value) ? "Uncategorized" : value;
   }
 
   private Subsonic.Failure homeFail(int g, LinearLayout page, Runnable retry) {
@@ -681,6 +1191,66 @@ public final class MainActivity extends android.app.Activity
     list.setBackgroundColor(Color.TRANSPARENT);
     holder.removeAllViews();
     holder.addView(list, new LinearLayout.LayoutParams(-1, -1));
+  }
+
+  private void fillPlaylistCards(LinearLayout holder, List<Models.Playlist> playlists) {
+    RecyclerView list = new RecyclerView(this);
+    list.setLayoutManager(new LinearLayoutManager(this, RecyclerView.HORIZONTAL, false));
+    list.setAdapter(new Ui.PlaylistAdapter(playlists, () -> {
+      if (offlineMode) { Toast.makeText(this, "Reconnect to create a playlist.", Toast.LENGTH_SHORT).show(); return; }
+      detailBackStack.addLast(currentRoute);
+      showPlaylistEditor(null);
+    }, playlist -> {
+      detailBackStack.addLast(currentRoute);
+      showPlaylist(playlist.id);
+    }));
+    holder.removeAllViews();
+    holder.addView(list, new LinearLayout.LayoutParams(-1, -1));
+  }
+
+  private void cachePlaylistEntries(Models.Server active, List<Models.Playlist> playlists, int index) {
+    if (destroyed || index >= playlists.size()) return;
+    api.playlist(active, playlists.get(index).id, value -> {
+      if (destroyed) return;
+      offline.cachePlaylistEntries(active, (Models.Playlist) value);
+      cachePlaylistEntries(active, playlists, index + 1);
+    }, ignored -> { /* Preserve successfully cached entries if the server becomes unavailable. */ });
+  }
+
+  private void showPlaylists() {
+    setScreen("playlists");
+    currentRoute = new Route("playlists", null, 0);
+    cancelCalls();
+    content.removeAllViews();
+    ScrollView scroll = scroll();
+    LinearLayout page = page(true);
+    scroll.addView(page);
+    content.addView(scroll);
+    page.addView(libraryHeading("Playlists", offlineMode ? "Cached playlists" : "Your collection"),
+        new LinearLayout.LayoutParams(-1, Ui.dp(this, 94)));
+    List<Models.Playlist> cached = offline.cachedPlaylists(server());
+    RecyclerView grid = grid();
+    page.addView(grid, new LinearLayout.LayoutParams(-1, Ui.dp(this, Ui.gridHeight(cached.size() + 1))));
+    java.util.function.Consumer<List<Models.Playlist>> display = values -> {
+      grid.setAdapter(new Ui.PlaylistAdapter(values, () -> {
+        if (offlineMode) { Toast.makeText(this, "Reconnect to create a playlist.", Toast.LENGTH_SHORT).show(); return; }
+        detailBackStack.addLast(currentRoute);
+        showPlaylistEditor(null);
+      }, playlist -> {
+        detailBackStack.addLast(currentRoute);
+        showPlaylist(playlist.id);
+      }));
+      setGridHeight(grid, values.size() + 1);
+    };
+    display.accept(cached);
+    if (offlineMode) return;
+    int g = guard();
+    Models.Server active = server();
+    track(api.playlists(active, ok(g, (List<Models.Playlist> values) -> {
+      offline.cachePlaylists(active, values);
+      display.accept(values);
+      cachePlaylistEntries(active, values, 0);
+    }), fail(g, page)));
   }
 
   private void showGenres(int pageNumber) {
@@ -873,12 +1443,9 @@ public final class MainActivity extends android.app.Activity
     controlsParams.topMargin = Ui.dp(this, 28);
     page.addView(controls, controlsParams);
     int g = guard();
-    track(
-        api.artists(
-            server(),
-            ok(
-                g,
-                (List<Models.Artist> all) -> {
+    musicArtists(
+        g,
+        (List<Models.Artist> all) -> {
                   loading.setVisibility(View.GONE);
                   count.setText(all.size() + " in your collection");
                   ArrayList<Models.Artist> filtered = new ArrayList<>(all);
@@ -954,8 +1521,8 @@ public final class MainActivity extends android.app.Activity
                             scroll.smoothScrollTo(0, 0);
                           }));
                   render.run();
-                }),
-            fail(g, page)));
+        },
+        fail(g, page));
   }
 
   private void showAlbums(int pageNumber) {
@@ -1156,7 +1723,7 @@ public final class MainActivity extends android.app.Activity
     icon.setImageResource(R.drawable.ic_search);
     icon.setColorFilter(Ui.GOLD);
     box.addView(icon, new LinearLayout.LayoutParams(Ui.dp(this, 24), Ui.dp(this, 24)));
-    EditText query = plainInput("Songs, albums, and artists", 21);
+    EditText query = plainInput(musicMode() ? "Songs, albums, and artists" : "Titles and authors", 21);
     query.setContentDescription("Search your library");
     box.addView(query, new LinearLayout.LayoutParams(0, -1, 1));
     ImageButton clear = Ui.icon(this, R.drawable.ic_x, "Clear search");
@@ -1198,7 +1765,14 @@ public final class MainActivity extends android.app.Activity
     TextView title = Ui.heading(this, "Find something worth hearing.", 38);
     title.setGravity(Gravity.CENTER);
     prompt.addView(title, new LinearLayout.LayoutParams(-1, Ui.dp(this, 50)));
-    TextView copy = Ui.text(this, "Search across your entire Navidrome library.", 14, Ui.MUTED);
+    TextView copy =
+        Ui.text(
+            this,
+            musicMode()
+                ? "Search across your entire Navidrome library."
+                : "Search your audiobook shelves.",
+            14,
+            Ui.MUTED);
     copy.setGravity(Gravity.CENTER);
     prompt.addView(copy, new LinearLayout.LayoutParams(-1, Ui.dp(this, 30)));
     body.addView(prompt, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -1210,6 +1784,10 @@ public final class MainActivity extends android.app.Activity
     TextView loading = Ui.text(this, "Searching your shelves...", 14, Ui.MUTED);
     loading.setGravity(Gravity.CENTER);
     body.addView(loading, new LinearLayout.LayoutParams(-1, 0, 1));
+    if (!musicMode()) {
+      searchAudiobooksNow(body, query, 0);
+      return;
+    }
     if (offlineMode) {
       renderSearchResults(body, offline.search(server(), query));
       return;
@@ -1241,8 +1819,13 @@ public final class MainActivity extends android.app.Activity
             ok(
                 g,
                 (Subsonic.SearchResult r) -> {
-                  direct[0] = r;
-                  render.run();
+                  filterMusicArtists(
+                      g,
+                      r.artists(),
+                      musicArtists -> {
+                        direct[0] = new Subsonic.SearchResult(musicArtists, r.albums(), r.songs());
+                        render.run();
+                      });
                 }),
             message ->
                 runOnUiThread(
@@ -1289,6 +1872,62 @@ public final class MainActivity extends android.app.Activity
                   }
                 }),
             ignored -> {}));
+  }
+
+  private void searchAudiobooksNow(LinearLayout body, String query, int pageNumber) {
+    cancelCalls();
+    body.removeAllViews();
+    TextView loading = Ui.text(this, "Searching audiobook shelves...", 14, Ui.MUTED);
+    loading.setGravity(Gravity.CENTER);
+    body.addView(loading, new LinearLayout.LayoutParams(-1, 0, 1));
+    int selected = Math.max(0, pageNumber), g = guard();
+    track(
+        api.searchAudiobooks(
+            server(),
+            query,
+            LIBRARY_PAGE_SIZE + 1,
+            selected * LIBRARY_PAGE_SIZE,
+            ok(
+                g,
+                (List<Models.Album> values) -> {
+                  body.removeAllViews();
+                  if (values.isEmpty() && selected == 0) {
+                    LinearLayout empty = column();
+                    empty.setGravity(Gravity.CENTER);
+                    TextView title = Ui.heading(this, "No matches", 28);
+                    title.setGravity(Gravity.CENTER);
+                    empty.addView(title);
+                    body.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1));
+                    return;
+                  }
+                  ScrollView scroll = scroll();
+                  LinearLayout results = page(true);
+                  scroll.addView(results);
+                  int count = Math.min(LIBRARY_PAGE_SIZE, values.size());
+                  results.addView(
+                      Ui.heading(this, "Audiobooks", 28),
+                      new LinearLayout.LayoutParams(-1, Ui.dp(this, 44)));
+                  RecyclerView grid = grid();
+                  grid.setAdapter(audiobookGridAdapter(values.subList(0, count)));
+                  results.addView(
+                      grid, new LinearLayout.LayoutParams(-1, Ui.dp(this, Ui.gridHeight(count))));
+                  addPagedBookControls(
+                      results,
+                      selected,
+                      false,
+                      p -> searchAudiobooksNow(body, query, p),
+                      next -> next.accept(values.size() > LIBRARY_PAGE_SIZE));
+                  body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+                }),
+            message ->
+                runOnUiThread(
+                    () -> {
+                      if (g == generation) {
+                        body.removeAllViews();
+                        body.addView(
+                            errorPanel(message, () -> searchAudiobooksNow(body, query, selected)));
+                      }
+                    })));
   }
 
   private void renderSearchResults(LinearLayout body, Subsonic.SearchResult r) {
@@ -1626,6 +2265,525 @@ public final class MainActivity extends android.app.Activity
     return role.isEmpty() ? song.album : song.album + " · " + role;
   }
 
+  private void showPlaylist(String id) {
+    setScreen("playlist");
+    if (detailBackStack.isEmpty()) detailBackStack.addLast(new Route("playlists", null, 0));
+    currentRoute = new Route("playlist", id, 0);
+    cancelCalls();
+    content.removeAllViews();
+    ScrollView scroll = scroll();
+    LinearLayout page = page(true);
+    scroll.addView(page);
+    content.addView(scroll);
+    Button back = backButton();
+    page.addView(back, new LinearLayout.LayoutParams(Ui.dp(this, 160), Ui.dp(this, 44)));
+    if (offlineMode) {
+      Models.Playlist cached = offline.cachedPlaylist(server(), id);
+      if (cached != null) renderPlaylist(page, back, cached);
+      else page.addView(errorPanel("This playlist has not been cached yet. Reconnect to open it.", null));
+      return;
+    }
+    ProgressBar loading = progress(page, "Opening your playlist...");
+    int g = guard();
+    Models.Server active = server();
+    track(api.playlist(active, id, ok(g, (Models.Playlist playlist) -> {
+      offline.cachePlaylist(active, playlist);
+      page.removeView(loading);
+      renderPlaylist(page, back, playlist);
+    }), message -> runOnUiThread(() -> {
+      if (g != generation) return;
+      page.removeView(loading);
+      Models.Playlist cached = offline.cachedPlaylist(active, id);
+      if (cached != null) renderPlaylist(page, back, cached);
+      else page.addView(errorPanel(message, () -> showPlaylist(id)));
+    })));
+  }
+
+  private void renderPlaylist(LinearLayout page, Button back, Models.Playlist playlist) {
+    page.removeView(back);
+    LinearLayout hero = new LinearLayout(this);
+    hero.setGravity(Gravity.CENTER_VERTICAL);
+    LinearLayout left = column();
+    left.addView(back, new LinearLayout.LayoutParams(-1, Ui.dp(this, 44)));
+    TextView circle = playlistCircle(playlist.name, 160);
+    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(Ui.dp(this, 160), Ui.dp(this, 160));
+    cp.topMargin = Ui.dp(this, 12);
+    left.addView(circle, cp);
+    hero.addView(left, new LinearLayout.LayoutParams(Ui.dp(this, 160), Ui.dp(this, 216)));
+    LinearLayout copy = column();
+    copy.setPadding(Ui.dp(this, 24), 0, 0, 0);
+    copy.addView(Ui.eyebrow(this, "Playlist"), new LinearLayout.LayoutParams(-1, Ui.dp(this, 22)));
+    TextView title = Ui.heading(this, playlist.name, 44);
+    title.setMaxLines(2);
+    copy.addView(title, new LinearLayout.LayoutParams(-1, 0, 1));
+    List<Models.Song> available = offlineMode
+        ? PlaylistRules.playableOffline(playlist.songs, song -> offline.savedFile(server(), song.id) != null)
+        : playlist.songs;
+    String metadata = playlist.songs.size() + (playlist.songs.size() == 1 ? " song" : " songs")
+        + (playlist.duration > 0 ? " · " + Format.time(playlist.duration) : "")
+        + (offlineMode ? " · " + available.size() + " downloaded" : "");
+    copy.addView(Ui.text(this, metadata, 13, Ui.MUTED), new LinearLayout.LayoutParams(-1, Ui.dp(this, 27)));
+    LinearLayout actions = new LinearLayout(this);
+    Button playAll = Ui.button(this, "Play playlist", true);
+    playAll.setEnabled(!available.isEmpty());
+    playAll.setOnClickListener(v -> play(available, 0));
+    actions.addView(playAll, new LinearLayout.LayoutParams(Ui.dp(this, 156), Ui.dp(this, 42)));
+    if (!offlineMode && !playlist.readonly) {
+      Button edit = Ui.button(this, "Edit", false);
+      LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(Ui.dp(this, 90), Ui.dp(this, 42));
+      ep.leftMargin = Ui.dp(this, 12);
+      actions.addView(edit, ep);
+      edit.setOnClickListener(v -> showPlaylistEditor(playlist.id));
+    }
+    copy.addView(actions, new LinearLayout.LayoutParams(-1, Ui.dp(this, 42)));
+    hero.addView(copy, new LinearLayout.LayoutParams(0, Ui.dp(this, 216), 1));
+    page.addView(hero, new LinearLayout.LayoutParams(-1, Ui.dp(this, 229)));
+    if (!playlist.entriesCached) page.addView(Ui.text(this, "Playlist songs are not available offline yet.", 13, Ui.MUTED));
+    RecyclerView list = list();
+    list.setNestedScrollingEnabled(false);
+    list.setAdapter(new Ui.SongAdapter(available, this, null));
+    page.addView(list, new LinearLayout.LayoutParams(-1, Ui.songListHeight(this, available.size())));
+    if (offlineMode && available.isEmpty())
+      page.addView(Ui.text(this, "No songs from this playlist are downloaded.", 13, Ui.MUTED));
+  }
+
+  private TextView playlistCircle(String name, int size) {
+    TextView circle = Ui.weighted(this, PlaylistRules.initials(name), size / 3, Ui.INK, 700);
+    circle.setGravity(Gravity.CENTER);
+    circle.setBackground(Ui.background(GenreRules.color(name), size / 2f, this));
+    circle.setContentDescription("Playlist " + name);
+    return circle;
+  }
+
+  private record PlaylistChange(String name, Models.Song add, Integer remove) {}
+
+  private static final class PlaylistEdit {
+    String id, savedName;
+    Models.Playlist playlist;
+    final ArrayDeque<PlaylistChange> changes = new ArrayDeque<>();
+    List<Models.Song> results = List.of();
+    boolean working, done, deleting, searchLoaded;
+    int searchRevision;
+    Runnable nameTimer, searchTimer;
+    Subsonic.Call searchCall;
+    EditText nameInput, searchInput;
+    TextView circle, status, count;
+    Button doneButton, deleteButton;
+    LinearLayout songsHost;
+    AlertDialog deleteDialog;
+
+    PlaylistEdit(String id, Models.Playlist playlist) {
+      this.id = id;
+      this.playlist = playlist;
+      savedName = playlist == null ? "" : playlist.name;
+    }
+
+    List<Models.Song> songs() { return playlist == null ? List.of() : playlist.songs; }
+  }
+
+  private void showPlaylistEditor(String id) {
+    if (offlineMode) {
+      Toast.makeText(this, "Reconnect to edit playlists.", Toast.LENGTH_SHORT).show();
+      if (id != null) showPlaylist(id);
+      else showPlaylists();
+      return;
+    }
+    if (playlistEdit != null) {
+      if (playlistEdit.nameTimer != null) main.removeCallbacks(playlistEdit.nameTimer);
+      if (playlistEdit.searchTimer != null) main.removeCallbacks(playlistEdit.searchTimer);
+      if (playlistEdit.searchCall != null) playlistEdit.searchCall.cancel();
+      playlistEdit = null;
+    }
+    setScreen(id == null ? "playlistNew" : "playlistEdit");
+    currentRoute = new Route(screen, id, 0);
+    cancelCalls();
+    content.removeAllViews();
+    if (id == null) {
+      playlistEdit = new PlaylistEdit(null, null);
+      renderPlaylistEditor(playlistEdit);
+      return;
+    }
+    LinearLayout page = page(true);
+    content.addView(page);
+    ProgressBar loading = progress(page, "Opening playlist editor...");
+    int g = guard();
+    Models.Server active = server();
+    track(api.playlist(active, id, ok(g, (Models.Playlist value) -> {
+      if (value.readonly) { page.removeView(loading); page.addView(errorPanel("This playlist cannot be edited.", null)); return; }
+      offline.cachePlaylist(active, value);
+      content.removeAllViews();
+      playlistEdit = new PlaylistEdit(id, value);
+      renderPlaylistEditor(playlistEdit);
+    }), fail(g, page)));
+  }
+
+  private void renderPlaylistEditor(PlaylistEdit state) {
+    ScrollView scroll = scroll();
+    LinearLayout page = page(true);
+    scroll.addView(page);
+    content.addView(scroll);
+    LinearLayout toolbar = new LinearLayout(this);
+    toolbar.setGravity(Gravity.CENTER_VERTICAL);
+    state.doneButton = Ui.button(this, state.id == null ? "Back" : "Done", false);
+    state.doneButton.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_chevron_left, 0, 0, 0);
+    state.doneButton.setContentDescription(state.id == null ? "Back" : "Done");
+    state.doneButton.setOnClickListener(v -> finishPlaylistEdit());
+    toolbar.addView(state.doneButton, new LinearLayout.LayoutParams(Ui.dp(this, 125), Ui.dp(this, 44)));
+    toolbar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+    state.deleteButton = Ui.button(this, "Delete", false);
+    state.deleteButton.setTextColor(Ui.DANGER);
+    state.deleteButton.setVisibility(state.id == null ? View.GONE : View.VISIBLE);
+    state.deleteButton.setOnClickListener(v -> confirmDeletePlaylist(state));
+    toolbar.addView(state.deleteButton, new LinearLayout.LayoutParams(Ui.dp(this, 96), Ui.dp(this, 42)));
+    page.addView(toolbar, new LinearLayout.LayoutParams(-1, Ui.dp(this, 48)));
+
+    LinearLayout hero = new LinearLayout(this);
+    hero.setGravity(Gravity.CENTER_VERTICAL);
+    LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 120));
+    hp.bottomMargin = Ui.dp(this, 14);
+    state.circle = playlistCircle(state.savedName, 100);
+    hero.addView(state.circle, new LinearLayout.LayoutParams(Ui.dp(this, 100), Ui.dp(this, 100)));
+    LinearLayout info = column();
+    info.setPadding(Ui.dp(this, 22), 0, 0, 0);
+    state.nameInput = input("Name your playlist");
+    state.nameInput.setTextSize(TypedValue.COMPLEX_UNIT_PX, Ui.px(22));
+    state.nameInput.setContentDescription("Playlist name");
+    state.nameInput.setText(state.savedName);
+    info.addView(state.nameInput, new LinearLayout.LayoutParams(-1, Ui.dp(this, 52)));
+    state.status = Ui.text(this, state.id == null ? "Your playlist saves automatically" : "Saved to your library", 13, Ui.MUTED);
+    info.addView(state.status, new LinearLayout.LayoutParams(-1, Ui.dp(this, 21)));
+    state.count = Ui.text(this, songCount(state.songs().size()), 13, Ui.INK);
+    info.addView(state.count, new LinearLayout.LayoutParams(-1, Ui.dp(this, 21)));
+    hero.addView(info, new LinearLayout.LayoutParams(0, -1, 1));
+    page.addView(hero, hp);
+
+    state.searchInput = filterInput("Search songs");
+    page.addView(state.searchInput, new LinearLayout.LayoutParams(-1, Ui.dp(this, 52)));
+    state.songsHost = column();
+    page.addView(state.songsHost);
+    renderEditorSongs(state);
+    state.nameInput.addTextChangedListener(watcher(() -> {
+      if (playlistEdit != state) return;
+      String name = state.nameInput.getText().toString();
+      state.circle.setText(PlaylistRules.initials(name));
+      state.circle.setBackground(Ui.background(GenreRules.color(name), 50, this));
+      if (state.nameTimer != null) main.removeCallbacks(state.nameTimer);
+      state.nameTimer = () -> queuePlaylistName(state);
+      main.postDelayed(state.nameTimer, 500);
+    }));
+    state.nameInput.setOnFocusChangeListener((v, focused) -> {
+      if (!focused && playlistEdit == state && !state.deleting) queuePlaylistName(state);
+    });
+    state.searchInput.addTextChangedListener(watcher(() -> searchPlaylistSongs(state)));
+  }
+
+  private String songCount(int count) { return count + (count == 1 ? " song" : " songs"); }
+
+  private void searchPlaylistSongs(PlaylistEdit state) {
+    if (state.searchTimer != null) main.removeCallbacks(state.searchTimer);
+    if (state.searchCall != null) state.searchCall.cancel();
+    int revision = ++state.searchRevision;
+    String query = state.searchInput.getText().toString().trim();
+    state.results = List.of();
+    state.searchLoaded = false;
+    renderEditorSongs(state);
+    if (query.length() < 2) return;
+    state.searchTimer = () -> {
+      Models.Server active = server();
+      state.searchCall = api.searchSongs(active, query, value -> runOnUiThread(() -> {
+        if (playlistEdit != state || revision != state.searchRevision) return;
+        state.results = (List<Models.Song>) value;
+        state.searchLoaded = true;
+        renderEditorSongs(state);
+      }), message -> runOnUiThread(() -> {
+        if (playlistEdit == state && revision == state.searchRevision) {
+          state.searchLoaded = true;
+          state.status.setText(message);
+          renderEditorSongs(state);
+        }
+      }));
+    };
+    main.postDelayed(state.searchTimer, 350);
+  }
+
+  private void renderEditorSongs(PlaylistEdit state) {
+    if (state.songsHost == null) return;
+    state.songsHost.removeAllViews();
+    String query = state.searchInput == null ? "" : state.searchInput.getText().toString().trim();
+    if (query.isEmpty()) {
+      state.songsHost.addView(Ui.weighted(this, "Current playlist", 13, Ui.MUTED, 600), spaced(38, 14));
+      if (state.songs().isEmpty()) state.songsHost.addView(Ui.text(this, "Search for songs above to start your playlist.", 13, Ui.MUTED));
+      for (int i = 0; i < state.songs().size(); i++) {
+        int index = i;
+        Models.Song song = state.songs().get(i);
+        LinearLayout row = playlistSongRow(song, String.valueOf(i + 1));
+        ImageButton remove = Ui.icon(this, R.drawable.ic_trash, "Remove occurrence " + (i + 1) + " of " + song.title);
+        remove.setOnClickListener(v -> {
+          if (!state.working) {
+            state.changes.addLast(new PlaylistChange(null, null, index));
+            runPlaylistChanges(state);
+          }
+        });
+        row.addView(remove, new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 48)));
+        state.songsHost.addView(row, new LinearLayout.LayoutParams(-1, Ui.dp(this, 54)));
+        state.songsHost.addView(Ui.divider(this), new LinearLayout.LayoutParams(-1, Ui.dp(this, 1)));
+      }
+    } else {
+      if (query.length() < 2) state.songsHost.addView(Ui.text(this, "Type at least two characters to search.", 13, Ui.MUTED), spaced(36, 12));
+      else if (state.results.isEmpty()) state.songsHost.addView(Ui.text(this, state.searchLoaded ? "No songs found." : "Searching songs...", 13, Ui.MUTED), spaced(36, 12));
+      for (Models.Song song : state.results) {
+        LinearLayout row = playlistSongRow(song, "");
+        boolean present = state.songs().stream().anyMatch(item -> item.id.equals(song.id));
+        TextView check = Ui.weighted(this, present ? "✓" : "+", 22, Ui.GOLD, 600);
+        check.setGravity(Gravity.CENTER);
+        row.addView(check, new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)));
+        row.setContentDescription("Add " + song.title + " to playlist" + (present ? ", in playlist" : ""));
+        row.setOnClickListener(v -> {
+          if (state.nameInput.getText().toString().trim().isEmpty()) {
+            state.status.setText("Name your playlist before adding songs.");
+            return;
+          }
+          queuePlaylistName(state);
+          state.changes.addLast(new PlaylistChange(null, song, null));
+          runPlaylistChanges(state);
+        });
+        state.songsHost.addView(row, new LinearLayout.LayoutParams(-1, Ui.dp(this, 54)));
+        state.songsHost.addView(Ui.divider(this), new LinearLayout.LayoutParams(-1, Ui.dp(this, 1)));
+      }
+    }
+  }
+
+  private LinearLayout playlistSongRow(Models.Song song, String number) {
+    LinearLayout row = new LinearLayout(this);
+    row.setGravity(Gravity.CENTER_VERTICAL);
+    TextView position = Ui.text(this, number, 12, Ui.QUIET);
+    position.setGravity(Gravity.CENTER);
+    row.addView(position, new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 52)));
+    LinearLayout copy = column();
+    copy.setGravity(Gravity.CENTER_VERTICAL);
+    TextView title = Ui.weighted(this, song.title, 14, Ui.INK, 600);
+    title.setSingleLine();
+    TextView subtitle = Ui.text(this, song.artist, 12, Ui.MUTED);
+    subtitle.setSingleLine();
+    copy.addView(title, new LinearLayout.LayoutParams(-1, Ui.dp(this, 19)));
+    copy.addView(subtitle, new LinearLayout.LayoutParams(-1, Ui.dp(this, 17)));
+    row.addView(copy, new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1));
+    return row;
+  }
+
+  private void queuePlaylistName(PlaylistEdit state) {
+    if (playlistEdit != state || state.deleting) return;
+    if (state.nameTimer != null) main.removeCallbacks(state.nameTimer);
+    String name = state.nameInput.getText().toString().trim();
+    if (name.isEmpty()) return;
+    PlaylistChange last = state.changes.peekLast();
+    if (name.equals(state.savedName) || (last != null && name.equals(last.name()))) return;
+    state.changes.addLast(new PlaylistChange(name, null, null));
+    runPlaylistChanges(state);
+  }
+
+  private void runPlaylistChanges(PlaylistEdit state) {
+    if (playlistEdit != state || state.working) return;
+    PlaylistChange change = state.changes.pollFirst();
+    if (change == null) {
+      state.status.setText(state.id == null ? "Your playlist saves automatically" : "Saved to your library");
+      if (state.deleting) deletePlaylistNow(state);
+      else if (state.done) exitPlaylistEditor(state);
+      return;
+    }
+    if (state.id == null && change.name() == null) {
+      String name = state.nameInput.getText().toString().trim();
+      if (name.isEmpty()) { state.status.setText("Name your playlist before adding songs."); return; }
+      state.changes.addFirst(change);
+      change = new PlaylistChange(name, null, null);
+    }
+    state.working = true;
+    state.status.setText("Saving…");
+    int g = guard();
+    Models.Server active = server();
+    PlaylistChange action = change;
+    Subsonic.Success<Object> success = result -> runOnUiThread(() -> {
+      if (playlistEdit != state || g != generation) return;
+      if (state.id == null) {
+        state.playlist = (Models.Playlist) result;
+        state.id = state.playlist.id;
+        currentRoute = new Route("playlistEdit", state.id, 0);
+        setScreen("playlistEdit");
+        state.doneButton.setText("Done");
+        state.doneButton.setContentDescription("Done");
+        state.deleteButton.setVisibility(View.VISIBLE);
+      } else {
+        state.playlist = PlaylistRules.appliedChange(state.playlist, action.name(), action.add(), action.remove());
+      }
+      if (action.name() != null) state.savedName = action.name();
+      offline.cachePlaylist(active, state.playlist);
+      state.count.setText(songCount(state.songs().size()));
+      state.working = false;
+      renderEditorSongs(state);
+      if (!state.nameInput.getText().toString().trim().equals(state.savedName) && !state.deleting)
+        queuePlaylistName(state);
+      runPlaylistChanges(state);
+    });
+    Subsonic.Failure failure = message -> runOnUiThread(() -> {
+      if (playlistEdit != state || g != generation) return;
+      state.working = false;
+      state.done = false;
+      state.deleting = false;
+      state.changes.clear();
+      state.status.setText(message);
+      if (state.deleteDialog != null && state.deleteDialog.isShowing()) {
+        state.deleteDialog.setMessage(message);
+        state.deleteDialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+      }
+    });
+    if (state.id == null)
+      track(api.createPlaylist(active, action.name(), success, failure));
+    else track(api.updatePlaylist(active, state.id, action.name(),
+        action.add() == null ? List.of() : List.of(action.add().id),
+        action.remove() == null ? List.of() : List.of(action.remove()), success, failure));
+  }
+
+  private void finishPlaylistEdit() {
+    PlaylistEdit state = playlistEdit;
+    if (state == null) {
+      if (currentRoute.id() != null) showPlaylist(currentRoute.id());
+      else navigate(detailBackStack.isEmpty() ? new Route("playlists", null, 0) : detailBackStack.removeLast());
+      return;
+    }
+    queuePlaylistName(state);
+    state.done = true;
+    runPlaylistChanges(state);
+  }
+
+  private void exitPlaylistEditor(PlaylistEdit state) {
+    if (state.nameTimer != null) main.removeCallbacks(state.nameTimer);
+    if (state.searchTimer != null) main.removeCallbacks(state.searchTimer);
+    if (state.searchCall != null) state.searchCall.cancel();
+    playlistEdit = null;
+    if (state.id == null) navigate(detailBackStack.isEmpty() ? new Route("playlists", null, 0) : detailBackStack.removeLast());
+    else showPlaylist(state.id);
+  }
+
+  private void confirmDeletePlaylist(PlaylistEdit state) {
+    if (state.id == null || state.deleting) return;
+    queuePlaylistName(state);
+    AlertDialog dialog = new AlertDialog.Builder(this)
+        .setTitle("Delete playlist?")
+        .setMessage("Delete “" + state.nameInput.getText() + "” from your library? This cannot be undone.")
+        .setNegativeButton("Cancel", null)
+        .setPositiveButton("Delete playlist", null).create();
+    state.deleteDialog = dialog;
+    dialog.setOnShowListener(ignored -> {
+      if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Ui.SURFACE));
+      TextView message = dialog.findViewById(android.R.id.message);
+      if (message != null) message.setTextColor(Ui.MUTED);
+      dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Ui.MUTED);
+      Button confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+      confirm.setTextColor(Ui.DANGER);
+      confirm.setOnClickListener(v -> {
+        if (state.deleting) return;
+        state.deleting = true;
+        confirm.setEnabled(false);
+        runPlaylistChanges(state);
+      });
+    });
+    dialog.show();
+  }
+
+  private void deletePlaylistNow(PlaylistEdit state) {
+    if (state.id == null) return;
+    state.working = true;
+    int g = guard();
+    Models.Server active = server();
+    track(api.deletePlaylist(active, state.id, ignored -> runOnUiThread(() -> {
+      if (playlistEdit != state || g != generation) return;
+      offline.removePlaylist(active, state.id);
+      if (state.deleteDialog != null) state.deleteDialog.dismiss();
+      playlistEdit = null;
+      detailBackStack.clear();
+      showPlaylists();
+    }), message -> runOnUiThread(() -> {
+      if (playlistEdit != state || g != generation) return;
+      state.working = false;
+      state.deleting = false;
+      if (state.deleteDialog != null) {
+        state.deleteDialog.setMessage(message);
+        state.deleteDialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+      }
+    })));
+  }
+
+  private void showPlaylistPicker(Models.Song song) {
+    if (offlineMode || !musicMode()) {
+      Toast.makeText(this, "Reconnect to add songs to playlists.", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    Models.Server active = server();
+    LinearLayout body = column();
+    body.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 12));
+    EditText filter = filterInput("Find a playlist");
+    body.addView(filter, new LinearLayout.LayoutParams(-1, Ui.dp(this, 48)));
+    TextView status = Ui.text(this, "Loading playlists...", 12, Ui.MUTED);
+    body.addView(status, spaced(32, 4));
+    ScrollView scroll = scroll();
+    LinearLayout results = column();
+    scroll.addView(results);
+    body.addView(scroll, new LinearLayout.LayoutParams(-1, Ui.dp(this, 260)));
+    AlertDialog dialog = new AlertDialog.Builder(this)
+        .setTitle("Add to playlist")
+        .setView(body)
+        .setNegativeButton("Close", null).create();
+    dialog.setOnShowListener(ignored -> {
+      if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Ui.SURFACE));
+      dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Ui.MUTED);
+    });
+    List<Models.Playlist>[] values = new List[] {offline.cachedPlaylists(active)};
+    Runnable render = () -> {
+      results.removeAllViews();
+      String search = filter.getText().toString().trim().toLowerCase(Locale.ROOT);
+      int matches = 0;
+      for (Models.Playlist playlist : values[0]) {
+        if (playlist.readonly || !playlist.name.toLowerCase(Locale.ROOT).contains(search)) continue;
+        matches++;
+        TextView item = Ui.weighted(this, playlist.name + " · " + songCount(playlist.songCount), 14, Ui.INK, 600);
+        item.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
+        item.setBackground(Ui.ripple(this, Color.TRANSPARENT, 6, Ui.LINE));
+        item.setOnClickListener(v -> {
+          item.setEnabled(false);
+          status.setText("Adding to " + playlist.name + "...");
+          api.updatePlaylist(active, playlist.id, null, List.of(song.id), List.of(), ignored -> {
+            api.playlist(active, playlist.id, detail -> {
+              offline.cachePlaylist(active, (Models.Playlist) detail);
+              runOnUiThread(() -> {
+                if (!dialog.isShowing()) return;
+                status.setText("Added to " + playlist.name);
+                item.setEnabled(true);
+              });
+            }, message -> runOnUiThread(() -> {
+              if (dialog.isShowing()) { status.setText("Added, but could not refresh: " + message); item.setEnabled(true); }
+            }));
+          }, message -> runOnUiThread(() -> {
+            if (dialog.isShowing()) { status.setText(message); item.setEnabled(true); }
+          }));
+        });
+        results.addView(item, new LinearLayout.LayoutParams(-1, Ui.dp(this, 50)));
+      }
+      if (matches == 0) results.addView(Ui.text(this, "No matching editable playlists.", 13, Ui.MUTED));
+    };
+    filter.addTextChangedListener(watcher(render));
+    render.run();
+    dialog.show();
+    api.playlists(active, found -> runOnUiThread(() -> {
+      if (!dialog.isShowing()) return;
+      values[0] = (List<Models.Playlist>) found;
+      offline.cachePlaylists(active, values[0]);
+      status.setText("Select a playlist to add this song.");
+      render.run();
+    }), message -> runOnUiThread(() -> {
+      if (dialog.isShowing()) status.setText(message);
+    }));
+  }
+
   private void showAlbum(String id) {
     setScreen("album");
     if (detailBackStack.isEmpty()) detailBackStack.addLast(new Route("albums", null, 0));
@@ -1654,6 +2812,248 @@ public final class MainActivity extends android.app.Activity
             id,
             ok(g, (Models.Album album) -> renderAlbum(page, back, loading, album)),
             fail(g, page)));
+  }
+
+  private void showAudiobook(String id) {
+    setScreen("audiobook");
+    if (detailBackStack.isEmpty()) detailBackStack.addLast(new Route("bookAlbums", null, 0));
+    currentRoute = new Route("audiobook", id, 0);
+    cancelCalls();
+    content.removeAllViews();
+    ScrollView scroll = scroll();
+    LinearLayout page = page(true);
+    scroll.addView(page);
+    content.addView(scroll);
+    page.addView(backButton());
+    ProgressBar loading = progress(page, "Taking this audiobook off the shelf...");
+    AtomicReference<Models.Album> book = new AtomicReference<>();
+    AtomicReference<Models.AudiobookProgress> progress = new AtomicReference<>();
+    Runnable render =
+        () -> {
+          if (book.get() != null && progress.get() != null)
+            renderAudiobook(page, loading, book.get(), progress.get());
+        };
+    int g = guard();
+    track(
+        api.audiobook(
+            server(),
+            id,
+            ok(
+                g,
+                (Models.Album value) -> {
+                  book.set(value);
+                  render.run();
+                }),
+            fail(g, page)));
+    track(
+        api.audiobookProgress(
+            server(),
+            id,
+            ok(
+                g,
+                (Models.AudiobookProgress value) -> {
+                  progress.set(value);
+                  render.run();
+                }),
+            ignored ->
+                runOnUiThread(
+                    () -> {
+                      if (g == generation) {
+                        progress.set(new Models.AudiobookProgress(id, "", 0, false));
+                        render.run();
+                      }
+                    })));
+  }
+
+  private void renderAudiobook(
+      LinearLayout page,
+      View loading,
+      Models.Album book,
+      Models.AudiobookProgress savedProgress) {
+    page.removeView(loading);
+    LinearLayout hero = new LinearLayout(this);
+    hero.setGravity(Gravity.TOP);
+    Ui.ArtworkView art = new Ui.ArtworkView(this, false);
+    art.setContentDescription(book.name + " cover");
+    images.load(
+        art,
+        api.artwork(server(), book.coverArt, store.reducedArtwork() ? 320 : 512),
+        store.reducedArtwork() ? 320 : 512);
+    hero.addView(art, new LinearLayout.LayoutParams(Ui.dp(this, 170), Ui.dp(this, 170)));
+    LinearLayout copy = column();
+    copy.setPadding(Ui.dp(this, 25), 0, 0, 0);
+    copy.addView(Ui.eyebrow(this, "Audiobook"), new LinearLayout.LayoutParams(-1, Ui.dp(this, 22)));
+    TextView title = Ui.heading(this, book.name, 43);
+    title.setMaxLines(2);
+    copy.addView(title, new LinearLayout.LayoutParams(-1, 0, 1));
+    TextView author = Ui.weighted(this, book.artist, 14, Ui.GOLD, 600);
+    author.setOnClickListener(
+        v -> {
+          if (!book.artistId.isEmpty()) {
+            detailBackStack.addLast(currentRoute);
+            showAudiobookAuthor(book.artistId, 0);
+          }
+        });
+    copy.addView(author, new LinearLayout.LayoutParams(-1, Ui.dp(this, 27)));
+    copy.addView(
+        Ui.text(
+            this,
+            book.songs.size()
+                + (book.songs.size() == 1 ? " chapter" : " chapters")
+                + (book.duration > 0 ? " · " + Format.time(book.duration) : ""),
+            13,
+            Ui.MUTED),
+        new LinearLayout.LayoutParams(-1, Ui.dp(this, 24)));
+    hero.addView(copy, new LinearLayout.LayoutParams(0, Ui.dp(this, 170), 1));
+    page.addView(hero, new LinearLayout.LayoutParams(-1, Ui.dp(this, 185)));
+
+    LinearLayout playerCard = column();
+    playerCard.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 12));
+    playerCard.setBackground(Ui.background(Ui.SURFACE, 9, Ui.LINE, 1, this));
+    audiobookChapter = Ui.weighted(this, "Ready to listen", 15, Ui.INK, 600);
+    audiobookChapter.setSingleLine();
+    playerCard.addView(audiobookChapter, new LinearLayout.LayoutParams(-1, Ui.dp(this, 24)));
+    audiobookSeek = new SeekBar(this);
+    audiobookSeek.setProgressTintList(ColorStateList.valueOf(Ui.GOLD));
+    audiobookSeek.setThumbTintList(ColorStateList.valueOf(Ui.GOLD));
+    audiobookSeek.setContentDescription("Chapter position");
+    boolean[] seeking = {false};
+    audiobookSeek.setOnSeekBarChangeListener(
+        new SeekBar.OnSeekBarChangeListener() {
+          public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {}
+
+          public void onStartTrackingTouch(SeekBar bar) {
+            seeking[0] = true;
+          }
+
+          public void onStopTrackingTouch(SeekBar bar) {
+            seeking[0] = false;
+            audiobookPlayer.seekTo(bar.getProgress());
+          }
+        });
+    playerCard.addView(audiobookSeek, new LinearLayout.LayoutParams(-1, Ui.dp(this, 30)));
+    LinearLayout times = new LinearLayout(this);
+    audiobookTime = Ui.text(this, "0:00", 11, Ui.QUIET);
+    audiobookRemaining = Ui.text(this, "-0:00", 11, Ui.QUIET);
+    audiobookRemaining.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+    times.addView(audiobookTime, new LinearLayout.LayoutParams(0, Ui.dp(this, 18), 1));
+    times.addView(audiobookRemaining, new LinearLayout.LayoutParams(0, Ui.dp(this, 18), 1));
+    playerCard.addView(times);
+    LinearLayout transport = new LinearLayout(this);
+    transport.setGravity(Gravity.CENTER);
+    Button previous = Ui.button(this, "Previous", false);
+    previous.setOnClickListener(v -> audiobookPlayer.previous());
+    transport.addView(previous, new LinearLayout.LayoutParams(Ui.dp(this, 105), Ui.dp(this, 44)));
+    Button backTen = Ui.button(this, "-10 sec", false);
+    backTen.setOnClickListener(v -> audiobookPlayer.skipBy(-10000));
+    transport.addView(backTen, new LinearLayout.LayoutParams(Ui.dp(this, 88), Ui.dp(this, 44)));
+    audiobookPlay = playerButton(R.drawable.ic_play, "Play audiobook");
+    audiobookPlay.setOnClickListener(
+        v -> {
+          pauseMusic();
+          if (audiobookPlayer.book() == null || !book.id.equals(audiobookPlayer.book().id)) {
+            int index = audiobookResumeIndex(book.songs, savedProgress);
+            int position = savedProgress.completed() ? 0 : (int) savedProgress.positionMs();
+            audiobookPlayer.play(server(), book, index, position);
+          } else audiobookPlayer.toggle();
+        });
+    LinearLayout.LayoutParams playParams =
+        new LinearLayout.LayoutParams(Ui.dp(this, 58), Ui.dp(this, 58));
+    playParams.setMargins(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
+    transport.addView(audiobookPlay, playParams);
+    Button forward = Ui.button(this, "+30 sec", false);
+    forward.setOnClickListener(v -> audiobookPlayer.skipBy(30000));
+    transport.addView(forward, new LinearLayout.LayoutParams(Ui.dp(this, 88), Ui.dp(this, 44)));
+    Button next = Ui.button(this, "Next", false);
+    next.setOnClickListener(v -> audiobookPlayer.next());
+    transport.addView(next, new LinearLayout.LayoutParams(Ui.dp(this, 85), Ui.dp(this, 44)));
+    Spinner speed = new Spinner(this);
+    List<String> speeds = List.of("0.75x", "1x", "1.25x", "1.5x", "2x");
+    speed.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, speeds));
+    speed.setSelection(speedIndex(audiobookPlayer.speed()));
+    speed.setOnItemSelectedListener(
+        new android.widget.AdapterView.OnItemSelectedListener() {
+          public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+
+          public void onItemSelected(
+              android.widget.AdapterView<?> parent, View view, int position, long id) {
+            audiobookPlayer.setSpeed(new float[] {.75f, 1f, 1.25f, 1.5f, 2f}[position]);
+          }
+        });
+    transport.addView(speed, new LinearLayout.LayoutParams(Ui.dp(this, 92), Ui.dp(this, 44)));
+    playerCard.addView(transport, new LinearLayout.LayoutParams(-1, Ui.dp(this, 62)));
+    audiobookError = Ui.text(this, "", 12, Ui.DANGER);
+    audiobookError.setGravity(Gravity.CENTER);
+    playerCard.addView(audiobookError, new LinearLayout.LayoutParams(-1, Ui.dp(this, 18)));
+    page.addView(playerCard, new LinearLayout.LayoutParams(-1, Ui.dp(this, 164)));
+
+    page.addView(Ui.heading(this, "Chapters", 28), sectionTitleParams());
+    LinearLayout chapters = column();
+    for (int i = 0; i < book.songs.size(); i++) {
+      int index = i;
+      Models.Song chapter = book.songs.get(i);
+      LinearLayout row = new LinearLayout(this);
+      row.setGravity(Gravity.CENTER_VERTICAL);
+      row.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
+      row.setBackground(Ui.ripple(this, Color.TRANSPARENT, 4, Ui.LINE));
+      TextView number = Ui.text(this, String.valueOf(i + 1), 12, Ui.QUIET);
+      number.setGravity(Gravity.CENTER);
+      row.addView(number, new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 52)));
+      TextView chapterTitle = Ui.weighted(this, chapter.title, 14, Ui.INK, 600);
+      chapterTitle.setSingleLine();
+      row.addView(chapterTitle, new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1));
+      TextView duration = Ui.text(this, Format.time(chapter.duration), 12, Ui.QUIET);
+      duration.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+      row.addView(duration, new LinearLayout.LayoutParams(Ui.dp(this, 70), Ui.dp(this, 52)));
+      row.setOnClickListener(
+          v -> {
+            pauseMusic();
+            if (audiobookPlayer.book() == null || !book.id.equals(audiobookPlayer.book().id))
+              audiobookPlayer.play(server(), book, index, 0);
+            else audiobookPlayer.select(index);
+          });
+      chapters.addView(row, new LinearLayout.LayoutParams(-1, Ui.dp(this, 53)));
+    }
+    page.addView(chapters);
+    refreshAudiobookPlayer();
+  }
+
+  static int audiobookResumeIndex(
+      List<Models.Song> chapters, Models.AudiobookProgress progress) {
+    if (progress.completed()) return 0;
+    for (int i = 0; i < chapters.size(); i++)
+      if (chapters.get(i).id.equals(progress.trackId())) return i;
+    return 0;
+  }
+
+  private int speedIndex(float speed) {
+    if (speed < .9f) return 0;
+    if (speed < 1.12f) return 1;
+    if (speed < 1.37f) return 2;
+    if (speed < 1.75f) return 3;
+    return 4;
+  }
+
+  private void pauseMusic() {
+    if (player != null && player.playing()) player.toggle();
+  }
+
+  private void refreshAudiobookPlayer() {
+    if (!screen.equals("audiobook") || audiobookSeek == null) return;
+    Models.Song chapter = audiobookPlayer.chapter();
+    int duration = audiobookPlayer.duration(), position = audiobookPlayer.position();
+    audiobookSeek.setMax(Math.max(1, duration));
+    audiobookSeek.setProgress(Math.min(position, Math.max(1, duration)));
+    audiobookTime.setText(Format.time(position / 1000d));
+    audiobookRemaining.setText("-" + Format.time(Math.max(0, duration - position) / 1000d));
+    audiobookChapter.setText(
+        chapter == null
+            ? "Ready to listen"
+            : "Chapter " + (audiobookPlayer.chapterIndex() + 1) + " · " + chapter.title);
+    audiobookPlay.setImageResource(
+        audiobookPlayer.playing() ? R.drawable.ic_pause : R.drawable.ic_play);
+    audiobookPlay.setContentDescription(audiobookPlayer.playing() ? "Pause audiobook" : "Play audiobook");
+    audiobookPlay.setAlpha(audiobookPlayer.loading() ? .45f : 1f);
   }
 
   private void renderAlbum(LinearLayout page, Button back, View loading, Models.Album album) {
@@ -2064,6 +3464,13 @@ public final class MainActivity extends android.app.Activity
               public void move(int i, int d) {
                 if (queue.move(i, d)) player.queueChanged();
               }
+
+              public boolean playlistAvailable() { return !offlineMode; }
+
+              public void addToPlaylist(int absolute) {
+                List<Models.Song> songs = queue.songs();
+                if (absolute >= 0 && absolute < songs.size()) showPlaylistPicker(songs.get(absolute));
+              }
             });
     queueList.setAdapter(queueAdapter);
     boundQueueRevision = queue.revision();
@@ -2290,11 +3697,12 @@ public final class MainActivity extends android.app.Activity
       badge.setGravity(Gravity.CENTER);
       row.addView(badge, new LinearLayout.LayoutParams(Ui.dp(this, 82), Ui.dp(this, 44)));
     } else {
-      Button use = Ui.button(this, "Use server", false);
+      Button use = Ui.button(this, "Connect", false);
       use.setOnClickListener(
           v -> {
             store.select(s.id);
             showStoreError();
+            audiobookPlayer.stop();
             player.setServer(store.active());
             buildShell("home");
           });
@@ -2990,6 +4398,16 @@ public final class MainActivity extends android.app.Activity
       case "genre" -> showGenre(route.id(), route.page());
       case "artist" -> showArtist(route.id());
       case "album" -> showAlbum(route.id());
+      case "playlists" -> showPlaylists();
+      case "playlist" -> showPlaylist(route.id());
+      case "playlistEdit" -> showPlaylistEditor(route.id());
+      case "playlistNew" -> showPlaylistEditor(null);
+      case "bookAlbums" -> showAudiobooks(route.page(), null);
+      case "bookAuthors" -> showAudiobookAuthors(route.page());
+      case "bookAuthor" -> showAudiobookAuthor(route.id(), route.page());
+      case "bookGenres" -> showAudiobookGenres(route.page());
+      case "bookGenre" -> showAudiobookGenre(route.id(), audiobookGenreLabel(route.id()), route.page());
+      case "audiobook" -> showAudiobook(route.id());
       case "settings" -> show("settings");
       case "now" -> show("now");
       default -> show("home");
@@ -2997,8 +4415,15 @@ public final class MainActivity extends android.app.Activity
   }
 
   public void play(List<Models.Song> songs, int index) {
+    audiobookPlayer.stop();
     player.playList(songs, index);
   }
+
+  @Override
+  public boolean playlistAvailable() { return !offlineMode && musicMode(); }
+
+  @Override
+  public void addToPlaylist(Models.Song song) { showPlaylistPicker(song); }
 
   @Override
   public String offlineState(Models.Song song) {
@@ -3107,7 +4532,8 @@ public final class MainActivity extends android.app.Activity
               screen.equals("now") && queue.currentOccurrence() != nowOccurrence;
           boolean queueOpen = drawer != null && drawer.isDrawerOpen(Gravity.RIGHT);
           if (currentChanged) showNowPlaying();
-          if (mini != null && (miniTitle == null || mini.getChildCount() == 0)) buildMini();
+          if (musicMode() && mini != null && (miniTitle == null || mini.getChildCount() == 0))
+            buildMini();
           refreshPlayerViews();
           refreshSongLists(content);
           long revision = queue.revision();
@@ -3281,6 +4707,7 @@ public final class MainActivity extends android.app.Activity
   @Override
   protected void onStop() {
     closeVisualization();
+    audiobookPlayer.activityStopping();
     if (bound) player.removeClient(this);
     if (bindingRequested) {
       unbindService(playbackConnection);
@@ -3306,10 +4733,20 @@ public final class MainActivity extends android.app.Activity
       dismissNowPlaying();
       return;
     }
-    if (screen.equals("artist") || screen.equals("album") || screen.equals("genre")) {
+    if (screen.equals("artist")
+        || screen.equals("album")
+        || screen.equals("genre")
+        || screen.equals("playlist")
+        || screen.equals("bookAuthor")
+        || screen.equals("bookGenre")
+        || screen.equals("audiobook")) {
       Route destination =
           detailBackStack.isEmpty() ? new Route("home", null, 0) : detailBackStack.removeLast();
       navigate(destination);
+      return;
+    }
+    if (screen.equals("playlistEdit") || screen.equals("playlistNew")) {
+      finishPlaylistEdit();
       return;
     }
     if (!screen.equals("home")) {
@@ -3321,7 +4758,15 @@ public final class MainActivity extends android.app.Activity
 
   @Override
   protected void onDestroy() {
+    destroyed = true;
+    if (playlistEdit != null) {
+      if (playlistEdit.nameTimer != null) main.removeCallbacks(playlistEdit.nameTimer);
+      if (playlistEdit.searchTimer != null) main.removeCallbacks(playlistEdit.searchTimer);
+      if (playlistEdit.searchCall != null) playlistEdit.searchCall.cancel();
+      playlistEdit = null;
+    }
     cancelCalls();
+    audiobookPlayer.release();
     if (bound) player.removeClient(this);
     if (bindingRequested) {
       unbindService(playbackConnection);

@@ -196,19 +196,68 @@ final class Models {
   }
 
   static final class Genre {
-    final String name;
+    final String value, name;
     final int songCount, albumCount;
 
     Genre(JSONObject o) {
-      name = o.optString("value");
+      value = o.optString("value");
+      name = o.optString("name", value);
       songCount = o.optInt("songCount");
       albumCount = o.optInt("albumCount");
     }
 
     Genre(String name, int songCount, int albumCount) {
+      this.value = name;
       this.name = name;
       this.songCount = songCount;
       this.albumCount = albumCount;
+    }
+  }
+
+  static final class Playlist {
+    final String id, name, owner;
+    final int songCount, duration;
+    final boolean readonly, entriesCached;
+    final List<Song> songs;
+
+    Playlist(JSONObject o) {
+      id = o.optString("id");
+      name = o.optString("name");
+      owner = o.optString("owner");
+      songCount = o.optInt("songCount");
+      duration = o.optInt("duration");
+      readonly = o.optBoolean("readonly", true);
+      entriesCached = o.has("entry");
+      songs = entriesCached ? List.copyOf(parseArray(o.opt("entry"), Song::new)) : List.of();
+    }
+
+    JSONObject json() {
+      JSONObject o = new JSONObject();
+      try {
+        o.put("id", id);
+        o.put("name", name);
+        o.put("owner", owner);
+        o.put("songCount", songCount);
+        o.put("duration", duration);
+        o.put("readonly", readonly);
+        if (entriesCached) {
+          JSONArray entries = new JSONArray();
+          for (Song song : songs) entries.put(song.json());
+          o.put("entry", entries);
+        }
+      } catch (JSONException ignored) {
+      }
+      return o;
+    }
+  }
+
+  record AudiobookProgress(String albumId, String trackId, long positionMs, boolean completed) {
+    AudiobookProgress(JSONObject o) {
+      this(
+          o.optString("albumId"),
+          o.optString("trackId"),
+          Math.max(0, o.optLong("positionMs")),
+          o.optBoolean("completed"));
     }
   }
 

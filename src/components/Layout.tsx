@@ -1,6 +1,7 @@
 import {
   ChevronDown,
   Home,
+  BookOpen,
   Library,
   LoaderCircle,
   Pause,
@@ -11,60 +12,66 @@ import {
   SkipForward,
   Tags,
 } from 'lucide-react'
+import { useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { useQueryClient } from '@tanstack/react-query'
 import { usePlayer } from '../context/PlayerContext'
-import { useServers } from '../context/ServerContext'
 import { Artwork } from './Artwork'
 
 export function Layout() {
-  const { profiles, activeServer, selectProfile } = useServers()
-  const queryClient = useQueryClient()
   const location = useLocation()
+  const navigate = useNavigate()
+  const [libraryMenuOpen, setLibraryMenuOpen] = useState(false)
+  const audiobookMode = location.pathname === '/audiobooks' || location.pathname.startsWith('/audiobooks/')
+  const library = audiobookMode ? 'audiobooks' : 'music'
 
-  const switchServer = (id: string) => {
-    selectProfile(id)
-    void queryClient.cancelQueries()
-    queryClient.clear()
+  const selectLibrary = (value: 'music' | 'audiobooks') => {
+    setLibraryMenuOpen(false)
+    navigate(value === 'audiobooks' ? '/audiobooks' : '/')
   }
 
   return (
     <div className="app-shell">
       <header className="topbar">
-        <NavLink className="brand" to="/" aria-label="Music home">
+        <NavLink className="brand" to={audiobookMode ? '/audiobooks' : '/'} aria-label={`${audiobookMode ? 'Audiobooks' : 'Music'} home`}>
           <span className="brand-mark">M</span>
-          <span>Music</span>
+          <span>{audiobookMode ? 'Audiobooks' : 'Music'}</span>
         </NavLink>
-        <label className="server-picker">
-          <span className="sr-only">Active server</span>
-          <select value={activeServer?.id ?? ''} onChange={(event) => switchServer(event.target.value)}>
-            {profiles.map((profile) => (
-              <option value={profile.id} key={profile.id}>
-                {profile.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown aria-hidden="true" />
-        </label>
         <nav className="top-actions" aria-label="Primary navigation">
-          <NavLink className="nav-button" to="/search" aria-label="Search">
+          <div className="library-picker" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setLibraryMenuOpen(false) }}>
+            <button className="library-picker-trigger" type="button" aria-haspopup="menu" aria-expanded={libraryMenuOpen} onClick={() => setLibraryMenuOpen((open) => !open)}>
+              {audiobookMode ? 'Audiobooks' : 'Music'}
+              <ChevronDown aria-hidden="true" />
+            </button>
+            {libraryMenuOpen && <div className="library-picker-menu" role="menu" aria-label="Library type">
+              <button type="button" role="menuitemradio" aria-checked={library === 'music'} onClick={() => selectLibrary('music')}>Music</button>
+              <button type="button" role="menuitemradio" aria-checked={library === 'audiobooks'} onClick={() => selectLibrary('audiobooks')}>Audiobooks</button>
+            </div>}
+          </div>
+          <NavLink className="nav-button" to={audiobookMode ? '/audiobooks/search' : '/search'} aria-label="Search">
             <Search /> <span>Search</span>
           </NavLink>
-          <NavLink className="icon-button" to="/settings" aria-label="Settings">
+          <NavLink className="icon-button" to={audiobookMode ? '/audiobooks/settings' : '/settings'} aria-label="Settings">
             <Settings />
           </NavLink>
         </nav>
       </header>
 
       <aside className="side-nav" aria-label="Library navigation">
-        <NavLink to="/"><Home /> Home</NavLink>
-        <NavLink to="/artists"><Library /> Artists</NavLink>
-        <NavLink to="/albums"><span className="album-nav-icon">▣</span> Albums</NavLink>
-        <NavLink to="/genres"><Tags /> Genres</NavLink>
+        {audiobookMode ? <>
+          <NavLink end to="/audiobooks"><Home /> Home</NavLink>
+          <NavLink to="/audiobooks/authors"><Library /> Authors</NavLink>
+          <NavLink to="/audiobooks/all"><BookOpen /> Audiobooks</NavLink>
+          <NavLink to="/audiobooks/genres"><Tags /> Genres</NavLink>
+        </> : <>
+          <NavLink to="/"><Home /> Home</NavLink>
+          <NavLink to="/artists"><Library /> Artists</NavLink>
+          <NavLink to="/albums"><span className="album-nav-icon">▣</span> Albums</NavLink>
+          <NavLink to="/genres"><Tags /> Genres</NavLink>
+        </>}
       </aside>
 
       <main className="content"><Outlet /></main>
-      {location.pathname !== '/now-playing' && <MiniPlayer />}
+      {location.pathname !== '/now-playing' && !audiobookMode && <MiniPlayer />}
     </div>
   )
 }

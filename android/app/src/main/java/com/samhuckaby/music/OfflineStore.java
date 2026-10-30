@@ -11,6 +11,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import org.json.JSONObject;
 
@@ -23,7 +25,7 @@ final class OfflineStore extends SQLiteOpenHelper {
   private final Context context;
 
   OfflineStore(Context context) {
-    super(context, "offline_music.db", null, 1);
+    super(context, "offline_music.db", null, 2);
     this.context = context.getApplicationContext();
   }
 
@@ -35,10 +37,91 @@ final class OfflineStore extends SQLiteOpenHelper {
             + " DEFAULT 0,error TEXT NOT NULL DEFAULT '',direct_save INTEGER NOT NULL DEFAULT"
             + " 0,album_save INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL,PRIMARY"
             + " KEY(server_key,song_id))");
+    createPlaylistTable(db);
   }
 
   @Override
-  public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {}
+  public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+    if (oldVersion < 2) createPlaylistTable(db);
+  }
+
+  private static void createPlaylistTable(SQLiteDatabase db) {
+    db.execSQL("CREATE TABLE playlists(server_key TEXT NOT NULL,playlist_id TEXT NOT NULL,"
+        + "metadata_json TEXT NOT NULL,detail_json TEXT,PRIMARY KEY(server_key,playlist_id))");
+  }
+
+  synchronized void cachePlaylists(Models.Server server, List<Models.Playlist> playlists) {
+    String key = serverKey(server);
+    SQLiteDatabase db = getWritableDatabase();
+    Map<String, String> details = new HashMap<>();
+    try (Cursor cursor = db.query("playlists", new String[] {"playlist_id", "detail_json"},
+        "server_key=?", new String[] {key}, null, null, null)) {
+      while (cursor.moveToNext()) details.put(cursor.getString(0), cursor.getString(1));
+    }
+    db.beginTransaction();
+    try {
+      db.delete("playlists", "server_key=?", new String[] {key});
+      for (Models.Playlist playlist : playlists) {
+        ContentValues values = new ContentValues();
+        values.put("server_key", key);
+        values.put("playlist_id", playlist.id);
+        values.put("metadata_json", playlist.json().toString());
+        if (playlist.entriesCached) values.put("detail_json", playlist.json().toString());
+        else values.put("detail_json", details.get(playlist.id));
+        db.insertOrThrow("playlists", null, values);
+      }
+      db.setTransactionSuccessful();
+    } finally {
+      db.endTransaction();
+    }
+  }
+
+  synchronized void cachePlaylist(Models.Server server, Models.Playlist playlist) {
+    ContentValues values = new ContentValues();
+    values.put("server_key", serverKey(server));
+    values.put("playlist_id", playlist.id);
+    values.put("metadata_json", playlist.json().toString());
+    values.put("detail_json", playlist.json().toString());
+    getWritableDatabase().insertWithOnConflict("playlists", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+  }
+
+  synchronized void cachePlaylistEntries(Models.Server server, Models.Playlist playlist) {
+    ContentValues values = new ContentValues();
+    values.put("detail_json", playlist.json().toString());
+    getWritableDatabase().update("playlists", values, "server_key=? AND playlist_id=?",
+        new String[] {serverKey(server), playlist.id});
+  }
+
+  synchronized void removePlaylist(Models.Server server, String id) {
+    getWritableDatabase().delete("playlists", "server_key=? AND playlist_id=?",
+        new String[] {serverKey(server), id});
+  }
+
+  synchronized List<Models.Playlist> cachedPlaylists(Models.Server server) {
+    ArrayList<Models.Playlist> result = new ArrayList<>();
+    try (Cursor cursor = getReadableDatabase().query("playlists", new String[] {"metadata_json"},
+        "server_key=?", new String[] {serverKey(server)}, null, null, null)) {
+      while (cursor.moveToNext()) {
+        try { result.add(new Models.Playlist(new JSONObject(cursor.getString(0)))); }
+        catch (Exception ignored) { }
+      }
+    }
+    result.sort(Comparator.comparing(p -> p.name.toLowerCase(Locale.ROOT)));
+    return result;
+  }
+
+  synchronized Models.Playlist cachedPlaylist(Models.Server server, String id) {
+    try (Cursor cursor = getReadableDatabase().query("playlists",
+        new String[] {"metadata_json", "detail_json"}, "server_key=? AND playlist_id=?",
+        new String[] {serverKey(server), id}, null, null, null)) {
+      if (!cursor.moveToFirst() || cursor.isNull(1)) return null;
+      JSONObject metadata = new JSONObject(cursor.getString(0));
+      metadata.put("entry", new JSONObject(cursor.getString(1)).opt("entry"));
+      return new Models.Playlist(metadata);
+    } catch (Exception ignored) {
+      return null;
+    }
+  }
 
   static String serverKey(Models.Server server) {
     return server.id

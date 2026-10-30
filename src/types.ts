@@ -33,8 +33,31 @@ export interface Album {
 
 export interface Genre {
   value: string
+  name?: string
   songCount: number
   albumCount: number
+}
+
+export interface Playlist {
+  id: string
+  name: string
+  songCount: number
+  duration?: number
+  owner?: string
+  public?: boolean
+  readonly?: boolean
+}
+
+export interface PlaylistDetail extends Playlist {
+  entry?: Song[]
+}
+
+export interface AudiobookProgress {
+  albumId: string
+  trackId: string
+  positionMs: number
+  completed: boolean
+  updatedAt?: string
 }
 
 export interface Song {

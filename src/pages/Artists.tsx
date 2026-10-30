@@ -21,8 +21,9 @@ export function ArtistsPage() {
   const page = pagination.key === pageKey ? pagination.page : 0
   const transitioning = pendingPage?.key === pageKey
   const artists = useQuery({
-    queryKey: ['artists', serverId],
-    queryFn: ({ signal }) => subsonic.artists(activeServer!, signal),
+    queryKey: ['music-artists', serverId],
+    queryFn: ({ signal }) => subsonic.musicArtists(activeServer!, signal),
+    staleTime: 5 * 60_000,
   })
   const filtered = artists.data?.filter((artist) => artist.name.toLowerCase().includes(filter.toLowerCase())) ?? []
   const visible = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)

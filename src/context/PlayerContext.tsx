@@ -12,10 +12,10 @@ import {
   type Dispatch,
   type ReactNode,
 } from 'react'
-import { streamUrl, subsonic } from '../lib/subsonic'
+import { artworkUrl, streamUrl, subsonic } from '../lib/subsonic'
 import { resolveDuration } from '../lib/playback'
 import { createShuffleOrder, emptyQueue, MAX_UPCOMING_TRACKS, queueReducer, type QueueAction } from '../lib/queue'
-import type { Song } from '../types'
+import type { ServerProfile, Song } from '../types'
 import { useServers } from './ServerContext'
 
 interface PlayerContextValue {
@@ -38,6 +38,8 @@ interface PlayerContextValue {
   next: () => void
   previous: () => void
   seek: (time: number) => void
+  clear: () => void
+  clearUpcoming: () => void
   toggleRepeat: () => void
   toggleShuffle: () => void
 }
@@ -58,11 +60,17 @@ interface QueuePlayerContextValue {
 const PlayerContext = createContext<PlayerContextValue | null>(null)
 const QueuePlayerContext = createContext<QueuePlayerContextValue | null>(null)
 
-export function PlayerProvider({ children }: { children: ReactNode }) {
+export function PlayerProvider({ children, sourceUrl = streamUrl, mediaSessionControls = false, onMusicStart }: {
+  children: ReactNode
+  sourceUrl?: (server: ServerProfile, song: Song, format?: 'mp3') => string
+  mediaSessionControls?: boolean
+  onMusicStart?: () => void
+}) {
   const { activeServer } = useServers()
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const scrobbledRef = useRef(false)
   const mp3FallbackRef = useRef(false)
+  const pendingStartRef = useRef<{ songId: string; url: string } | null>(null)
   const [{ songs: queue, index: queueIndex, occurrenceIds: queueOccurrenceIds, shuffleEnabled }, dispatchQueue] = useReducer(queueReducer, emptyQueue)
   const [playing, setPlaying] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -73,12 +81,29 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const current = queue[queueIndex] ?? null
   const currentOccurrenceId = queueOccurrenceIds[queueIndex] ?? null
 
-  const next = () => dispatchQueue({ type: 'next', repeat: repeatEnabled })
+  const primeSong = useCallback((song: Song) => {
+    const audio = audioRef.current
+    if (!mediaSessionControls || !audio || !activeServer) return
+    const url = sourceUrl(activeServer, song)
+    pendingStartRef.current = { songId: song.id, url }
+    audio.src = url
+    void audio.play().catch(() => undefined) // Called during the user's tap to unlock iOS media playback.
+  }, [mediaSessionControls, activeServer, sourceUrl])
+
+  const next = () => {
+    if (queue[queueIndex + 1]) primeSong(queue[queueIndex + 1])
+    dispatchQueue({ type: 'next', repeat: repeatEnabled })
+  }
+  const onRemoteNext = useEffectEvent(() => next())
   const previous = () => {
     const audio = audioRef.current
     if (audio && audio.currentTime > 5) audio.currentTime = 0
-    else dispatchQueue({ type: 'previous' })
+    else {
+      if (queue[queueIndex - 1]) primeSong(queue[queueIndex - 1])
+      dispatchQueue({ type: 'previous' })
+    }
   }
+  const onRemotePrevious = useEffectEvent(() => previous())
 
   const onAudioTime = useEffectEvent((audio: HTMLAudioElement) => {
     setCurrentTime(audio.currentTime)
@@ -106,7 +131,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     mp3FallbackRef.current = true
     setError(null)
     setLoading(true)
-    const fallbackUrl = streamUrl(activeServer, current, 'mp3')
+    const fallbackUrl = sourceUrl(activeServer, current, 'mp3')
     audio.src = fallbackUrl
     void audio.play().catch((reason: unknown) => {
       if (audio.src !== fallbackUrl || (reason instanceof DOMException && reason.name === 'AbortError')) return
@@ -123,6 +148,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const onAudioEnded = useEffectEvent(() => {
     if (!repeatEnabled) {
+      if (queue[queueIndex + 1]) primeSong(queue[queueIndex + 1])
       dispatchQueue({ type: 'next' })
       return
     }
@@ -151,7 +177,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const audio = new Audio()
-    audio.preload = 'metadata'
+    audio.preload = mediaSessionControls ? 'auto' : 'metadata'
     audioRef.current = audio
 
     const onTime = () => {
@@ -186,7 +212,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       audio.removeAttribute('src')
       audio.load()
     }
-  }, []) // The audio element lives for the lifetime of the app.
+  }, [mediaSessionControls]) // The audio element lives for the lifetime of the app.
 
   useEffect(() => {
     const audio = audioRef.current
@@ -197,8 +223,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setDuration(current.duration ?? 0)
     setError(null)
     setLoading(true)
-    const originalUrl = streamUrl(activeServer, current)
-    audio.src = originalUrl
+    const pending = pendingStartRef.current
+    const originalUrl = pending?.songId === current.id ? pending.url : sourceUrl(activeServer, current)
+    pendingStartRef.current = null
+    if (audio.src !== new URL(originalUrl, document.baseURI).href) audio.src = originalUrl
+    audio.currentTime = 0 // A repeated playlist entry must start at the beginning, even with the same song URL.
     void subsonic.scrobble(activeServer, current.id, false).catch(() => undefined)
     void audio.play().catch((reason: unknown) => handlePlayRejection(audio, originalUrl, reason))
 
@@ -207,9 +236,43 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         title: current.title,
         artist: current.artist,
         album: current.album,
+        artwork: activeServer && (current.coverArt ?? current.albumId)
+          ? [{ src: artworkUrl(activeServer, current.coverArt ?? current.albumId, 512) }]
+          : [],
       })
     }
-  }, [activeServer, current, currentOccurrenceId])
+  }, [activeServer, current, currentOccurrenceId, sourceUrl])
+
+  useEffect(() => {
+    if (!mediaSessionControls || !current || !('mediaSession' in navigator)) return
+    const session = navigator.mediaSession
+    const handlers: Array<[MediaSessionAction, MediaSessionActionHandler]> = [
+      ['play', () => { const audio = audioRef.current; if (audio?.paused) void audio.play().catch(() => undefined) }],
+      ['pause', () => audioRef.current?.pause()],
+      ['previoustrack', () => onRemotePrevious()],
+      ['nexttrack', () => onRemoteNext()],
+      ['seekto', (details) => { if (details.seekTime !== undefined && audioRef.current) audioRef.current.currentTime = details.seekTime }],
+      ['seekbackward', (details) => { if (audioRef.current) audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - (details.seekOffset ?? 10)) }],
+      ['seekforward', (details) => { if (audioRef.current) audioRef.current.currentTime += details.seekOffset ?? 30 }],
+    ]
+    for (const [action, handler] of handlers) {
+      try { session.setActionHandler(action, handler) } catch { /* Unsupported on this browser. */ }
+    }
+    return () => {
+      for (const [action] of handlers) {
+        try { session.setActionHandler(action, null) } catch { /* Unsupported on this browser. */ }
+      }
+    }
+  }, [currentOccurrenceId, mediaSessionControls, current]) // Registered for the active music occurrence.
+
+  useEffect(() => {
+    if (!mediaSessionControls || !('mediaSession' in navigator) || !current) return
+    navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'
+    if (duration > 0 && Number.isFinite(duration)) {
+      try { navigator.mediaSession.setPositionState({ duration, position: Math.min(currentTime, duration), playbackRate: 1 }) }
+      catch { /* Position state is optional. */ }
+    }
+  }, [mediaSessionControls, current, playing, duration, currentTime])
 
   useEffect(() => {
     const audio = audioRef.current
@@ -219,6 +282,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       audio.load()
     }
     dispatchQueue({ type: 'clear' })
+    pendingStartRef.current = null
     setCurrentTime(0)
     setDuration(0)
     setError(null)
@@ -226,7 +290,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const playQueue = (songs: Song[], startIndex = 0) => {
     if (!songs.length) return
+    onMusicStart?.()
     const selectedIndex = Math.min(Math.max(startIndex, 0), songs.length - 1)
+    primeSong(songs[selectedIndex])
     dispatchQueue({
       type: 'replace',
       songs,
@@ -237,8 +303,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     })
   }
 
-  const addToQueue = (song: Song) => dispatchQueue({ type: 'append', song })
-  const playQueueIndex = (index: number) => dispatchQueue({ type: 'select', index })
+  const addToQueue = (song: Song) => { if (!queue.length) { onMusicStart?.(); primeSong(song) }; dispatchQueue({ type: 'append', song }) }
+  const playQueueIndex = (index: number) => { if (queue[index]) primeSong(queue[index]); dispatchQueue({ type: 'select', index }) }
   const removeFromQueue = (index: number) => dispatchQueue({ type: 'remove', index })
   const moveInQueue = (index: number, direction: -1 | 1) => dispatchQueue({ type: 'move', index, direction })
 
@@ -262,6 +328,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const seek = (time: number) => {
     if (audioRef.current) audioRef.current.currentTime = time
   }
+  const clear = () => {
+    const audio = audioRef.current
+    audio?.pause()
+    if (audio) {
+      audio.removeAttribute('src')
+      audio.load()
+    }
+    dispatchQueue({ type: 'clear' })
+    setCurrentTime(0)
+    setDuration(0)
+    setError(null)
+  }
+  const clearUpcoming = () => dispatchQueue({ type: 'clear-upcoming' })
   const toggleRepeat = () => setRepeatEnabled((enabled) => !enabled)
   const toggleShuffle = useCallback(() => dispatchQueue({
     type: 'toggle-shuffle',
@@ -278,8 +357,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     shuffleEnabled,
     toggleRepeat,
     toggleShuffle,
-    dispatch: dispatchQueue,
-  }), [current, queue, queueOccurrenceIds, queueIndex, playing, repeatEnabled, shuffleEnabled, toggleShuffle])
+    dispatch: (action: QueueAction) => {
+      if (action.type === 'replace' || (action.type === 'append' && !queue.length)) onMusicStart?.()
+      if (action.type === 'replace' && action.songs.length) primeSong(action.songs[Math.min(Math.max(action.index, 0), action.songs.length - 1)])
+      if (action.type === 'append' && !queue.length) primeSong(action.song)
+      if (action.type === 'select' && queue[action.index]) primeSong(queue[action.index])
+      dispatchQueue(action)
+    },
+  }), [current, queue, queueOccurrenceIds, queueIndex, playing, repeatEnabled, shuffleEnabled, toggleShuffle, onMusicStart, primeSong])
 
   return (
     <QueuePlayerContext.Provider value={queuePlayerValue}>
@@ -304,6 +389,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           next,
           previous,
           seek,
+          clear,
+          clearUpcoming,
           toggleRepeat,
           toggleShuffle,
         }}
@@ -343,5 +430,6 @@ export function useQueuePlayer() {
     playQueueIndex: (index: number) => dispatch({ type: 'select', index }),
     removeFromQueue: (index: number) => dispatch({ type: 'remove', index }),
     moveInQueue: (index: number, direction: -1 | 1) => dispatch({ type: 'move', index, direction }),
+    clearUpcoming: () => dispatch({ type: 'clear-upcoming' }),
   }
 }

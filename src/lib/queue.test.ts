@@ -74,6 +74,16 @@ describe('queueReducer', () => {
     expect(queueReducer(movedUp, { type: 'move', index: 3, direction: 1 })).toBe(movedUp)
   })
 
+  it('clears upcoming occurrences while retaining the current song and history', () => {
+    const state = queue(songs, 1)
+    const cleared = queueReducer(state, { type: 'clear-upcoming' })
+    expect(ids(cleared)).toEqual(['one', 'two'])
+    expect(cleared.index).toBe(1)
+    expect(cleared.occurrenceIds).toEqual(state.occurrenceIds.slice(0, 2))
+    expect(cleared.canonicalOrder).toEqual(state.canonicalOrder.slice(0, 2))
+    expect(queueReducer(cleared, { type: 'clear-upcoming' })).toBe(cleared)
+  })
+
   it('bounds replacement queues around the selected track', () => {
     const largeQueue = Array.from({ length: 300 }, (_, index) => ({ id: String(index), title: `Song ${index}` }))
     const state = queueReducer(emptyQueue, { type: 'replace', songs: largeQueue, index: 50 })
