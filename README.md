@@ -4,6 +4,32 @@ A touch-friendly Navidrome web client built with Vite, React, TypeScript, and Bu
 
 The native Android and iOS apps are in `android/` and `ios/`. An installable iPhone-style PWA with its own build and deployment instructions is in [`pwa/`](pwa/README.md).
 
+## Install or update on an Echo Show or Portal
+
+Connect an Echo Show or Portal with USB debugging enabled and authorize this computer.
+With Android SDK platform-tools (`adb`) and JDK 17 installed, run from the
+`Music/` directory (the script finds Homebrew's JDK 17 and the default Android
+Studio SDK location on macOS; otherwise set `JAVA_HOME` and `ANDROID_HOME`):
+
+```sh
+./android/install-music.sh
+```
+
+If multiple devices are connected, specify the serial shown by `adb devices -l`:
+
+```sh
+./android/install-music.sh G6G11B06036704DW  # Echo Show
+./android/install-music.sh 818PGF02P116X003   # Portal
+```
+
+The script builds the native Android debug APK with the Gradle wrapper, installs
+it in place, and verifies the installed package. It works from any current
+directory. Updates preserve Music's server settings and downloads; if Android
+rejects the update because the APK is signed with a different debug key, use
+the original signing environment rather than uninstalling the app.
+The earlier `./android/install-echo-show.sh` command remains available and runs
+the same installer.
+
 ## Run locally
 
 ```sh
