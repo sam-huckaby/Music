@@ -73,6 +73,29 @@ final class Models {
     final String id, name, artist, artistId, coverArt, genre;
     final int songCount, duration, year;
     List<Song> songs = List.of();
+    List<Bookmark> markers = List.of();
+    List<BookGroup> groups = List.of();
+
+    List<Bookmark> navigation() {
+      ArrayList<Bookmark> result = new ArrayList<>();
+      for (int i = 0; i < songs.size(); i++) {
+        Song song = songs.get(i);
+        boolean found = false;
+        for (Bookmark chapter : markers) {
+          if (!chapter.trackId.equals(song.id)) continue;
+          found = true;
+          String bookTitle = "";
+          for (BookGroup group : groups)
+            if (group.trackId.equals(song.id) && group.chapterIds.contains(chapter.id)) {
+              bookTitle = group.title;
+              break;
+            }
+          result.add(new Bookmark(chapter.id, song.id, chapter.title, chapter.startMs, chapter.endMs, i, bookTitle));
+        }
+        if (!found) result.add(new Bookmark(song.id, song.id, song.title, 0, song.duration * 1000, i, ""));
+      }
+      return result;
+    }
 
     Album(JSONObject o) {
       id = o.optString("id");
@@ -101,6 +124,39 @@ final class Models {
       } catch (JSONException ignored) {
       }
       return o;
+    }
+  }
+
+  static class Bookmark {
+    final String id, trackId, title, bookTitle;
+    final int startMs, endMs, fileIndex;
+
+    Bookmark(JSONObject o) {
+      this(o.optString("id"), o.optString("trackId"), o.optString("title"),
+          o.optInt("startMs"), o.optInt("endMs"), -1, "");
+    }
+
+    Bookmark(String id, String trackId, String title, int startMs, int endMs, int fileIndex, String bookTitle) {
+      this.id = id;
+      this.trackId = trackId;
+      this.title = title;
+      this.startMs = startMs;
+      this.endMs = endMs;
+      this.fileIndex = fileIndex;
+      this.bookTitle = bookTitle;
+    }
+  }
+
+  static class BookGroup {
+    final String trackId, title;
+    final List<String> chapterIds;
+    BookGroup(JSONObject o) {
+      trackId = o.optString("trackId");
+      title = o.optString("title");
+      ArrayList<String> ids = new ArrayList<>();
+      org.json.JSONArray children = o.optJSONArray("chapterIds");
+      if (children != null) for (int i = 0; i < children.length(); i++) ids.add(children.optString(i));
+      chapterIds = List.copyOf(ids);
     }
   }
 

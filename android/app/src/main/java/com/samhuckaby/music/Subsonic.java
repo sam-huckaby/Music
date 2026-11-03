@@ -443,6 +443,8 @@ final class Subsonic {
     if (x == null) throw new Exception("Audiobook was not found.");
     Models.Album book = new Models.Album(x);
     book.songs = Models.parseArray(x.opt("song"), Models.Song::new);
+    book.markers = Models.parseArray(x.opt("embeddedChapter"), Models.Bookmark::new);
+    book.groups = Models.parseArray(x.opt("bookGroup"), Models.BookGroup::new);
     return book;
   }
 

@@ -10,6 +10,7 @@ import { Visualization } from '../../src/components/Visualization'
 import { usePlayer, useQueuePlayer } from '../../src/context/PlayerContext'
 import { useServers } from '../../src/context/ServerContext'
 import { subsonic } from '../../src/lib/subsonic'
+import { audiobookNavigation } from '../../src/lib/audiobookNavigation'
 import { createId } from '../../src/lib/random'
 import { HomePage } from '../../src/pages/Home'
 import { SearchPage } from '../../src/pages/Search'
@@ -44,6 +45,7 @@ export function Shell() {
   const book = useBook()
   const { offline } = useOffline()
   const current = book.book ? book.book.song?.[book.chapterIndex] : music.current
+  const currentMarker = book.book ? audiobookNavigation(book.book)[book.markerIndex] : null
   const showMini = !nowPlaying && Boolean(current)
   const home = bookMode ? '/audiobooks' : '/'
   const library = bookMode ? '/audiobooks/library' : '/library'
@@ -65,12 +67,12 @@ export function Shell() {
     {showMini && <div className="pwa-mini">
       <button className="pwa-mini-track" type="button" onClick={() => navigate(book.book ? `/audiobooks/${book.book.id}` : '/now-playing')}>
         <Artwork coverArt={current?.coverArt ?? current?.albumId ?? book.book?.coverArt} alt="" size={128} />
-        <span><strong>{current?.title}</strong><small>{book.book?.artist ?? current?.artist ?? 'Unknown artist'}</small></span>
+        <span><strong>{currentMarker?.title ?? current?.title}</strong><small>{currentMarker?.bookTitle ?? book.book?.artist ?? current?.artist ?? 'Unknown artist'}</small></span>
       </button>
       <button type="button" aria-label={(book.book ? book.playing : music.playing) ? 'Pause' : 'Play'} onClick={book.book ? book.toggle : music.toggle}>
         {(book.book ? book.playing : music.playing) ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
       </button>
-      <button type="button" aria-label="Next" onClick={book.book ? () => book.chapter(Math.min((book.book?.song?.length ?? 1) - 1, book.chapterIndex + 1)) : music.next}><SkipForward /></button>
+      <button type="button" aria-label="Next" onClick={book.book ? () => book.marker(Math.min(audiobookNavigation(book.book!).length - 1, book.markerIndex + 1)) : music.next}><SkipForward /></button>
       <span className="pwa-mini-progress" style={{ width: `${100 * Math.min(1, (book.book ? book.position / (book.duration || 1) : music.currentTime / (music.duration || 1)))}%` }} />
     </div>}
     {!nowPlaying && <nav className="pwa-tabs" aria-label="Primary navigation">

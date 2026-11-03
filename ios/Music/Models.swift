@@ -36,6 +36,47 @@ struct Album: Codable, Identifiable, Hashable {
     var genre: String?
     var genres: [GenreName]?
     var song: [Song]?
+    var embeddedChapter: [ChapterMarker]? = nil
+    var bookGroup: [BookGroup]? = nil
+
+    var navigation: [BookMarker] {
+        (song ?? []).enumerated().flatMap { index, file -> [BookMarker] in
+            let markers = (embeddedChapter ?? []).filter { $0.trackId == file.id }
+            if markers.isEmpty {
+                return [BookMarker(id: file.id, fileIndex: index, title: file.title, startMs: 0, endMs: (file.duration ?? 0) * 1000, bookTitle: nil)]
+            }
+            return markers.map { marker in
+                let group = bookGroup?.first { $0.trackId == file.id && $0.chapterIds.contains(marker.id) }
+                return BookMarker(id: marker.id, fileIndex: index, title: marker.title, startMs: marker.startMs, endMs: marker.endMs, bookTitle: group?.title)
+            }
+        }
+    }
+}
+
+struct ChapterMarker: Codable, Hashable {
+    var id: String
+    var trackId: String
+    var title: String
+    var startMs: Int
+    var endMs: Int
+}
+
+struct BookGroup: Codable, Hashable {
+    var id: String
+    var trackId: String
+    var title: String
+    var startMs: Int
+    var endMs: Int
+    var chapterIds: [String]
+}
+
+struct BookMarker: Identifiable {
+    var id: String
+    var fileIndex: Int
+    var title: String
+    var startMs: Int
+    var endMs: Int
+    var bookTitle: String?
 }
 
 struct GenreName: Codable, Hashable { var name: String }

@@ -72,7 +72,7 @@ struct BookScreen: View {
                     if let name = book.artist {
                         Button(name) { if let id = book.artistId { path.append(.author(id)) } }
                     }
-                    Text("\(book.song?.count ?? 0) chapters · \(durationText(Double(book.duration ?? 0)))")
+                    Text("\(book.navigation.count) chapters · \(durationText(Double(book.duration ?? 0)))")
                         .foregroundStyle(Theme.muted)
                     if player.book?.id != book.id {
                         Button("\(progress.completed == true ? "Restart" : "Resume") book", systemImage: "play.fill") {
@@ -82,13 +82,23 @@ struct BookScreen: View {
                         BookControls()
                     }
                     Text("Chapters").font(.title2)
-                    ForEach(Array((book.song ?? []).enumerated()), id: \.element.id) { index, chapter in
-                        Button { player.playBook(book, chapter: index, profile: profile) } label: {
+                    ForEach(Array(book.navigation.enumerated()), id: \.offset) { index, chapter in
+                        if let title = chapter.bookTitle,
+                           (index == 0 || book.navigation[index - 1].bookTitle != title) {
+                            Button(title) {
+                                if player.book?.id != book.id { player.playBook(book, chapter: chapter.fileIndex, profile: profile) }
+                                player.selectBookMarker(index)
+                            }.font(.title3).foregroundStyle(Theme.gold)
+                        }
+                        Button {
+                            if player.book?.id != book.id { player.playBook(book, chapter: chapter.fileIndex, profile: profile) }
+                            player.selectBookMarker(index)
+                        } label: {
                             HStack {
                                 Text("\(index + 1)").frame(width: 30).foregroundStyle(Theme.muted)
                                 Text(chapter.title).lineLimit(2)
                                 Spacer()
-                                Text(durationText(Double(chapter.duration ?? 0))).font(.caption).foregroundStyle(Theme.muted)
+                                Text(durationText(Double(chapter.endMs - chapter.startMs) / 1000)).font(.caption).foregroundStyle(Theme.muted)
                             }.padding(.vertical, 10)
                         }.buttonStyle(.plain)
                     }
@@ -106,7 +116,12 @@ struct BookControls: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Text(player.current?.title ?? "Chapter").font(.headline).lineLimit(2)
+            if let book = player.book, book.navigation.indices.contains(player.activeBookMarker) {
+                let marker = book.navigation[player.activeBookMarker]
+                Text((marker.bookTitle.map { $0 + " · " } ?? "") + marker.title).font(.headline).lineLimit(2)
+            } else {
+                Text(player.current?.title ?? "Chapter").font(.headline).lineLimit(2)
+            }
             Slider(value: Binding(get: { player.position }, set: { player.seek($0) }), in: 0...max(1, player.duration))
                 .accessibilityLabel("Chapter position")
             HStack { Text(durationText(player.position)); Spacer(); Text(durationText(player.duration)) }

@@ -2898,8 +2898,8 @@ public final class MainActivity extends android.app.Activity
     copy.addView(
         Ui.text(
             this,
-            book.songs.size()
-                + (book.songs.size() == 1 ? " chapter" : " chapters")
+            book.navigation().size()
+                + (book.navigation().size() == 1 ? " chapter" : " chapters")
                 + (book.duration > 0 ? " · " + Format.time(book.duration) : ""),
             13,
             Ui.MUTED),
@@ -2989,9 +2989,21 @@ public final class MainActivity extends android.app.Activity
 
     page.addView(Ui.heading(this, "Chapters", 28), sectionTitleParams());
     LinearLayout chapters = column();
-    for (int i = 0; i < book.songs.size(); i++) {
+    List<Models.Bookmark> markers = book.navigation();
+    for (int i = 0; i < markers.size(); i++) {
       int index = i;
-      Models.Song chapter = book.songs.get(i);
+      Models.Bookmark chapter = markers.get(i);
+      if (!chapter.bookTitle.isEmpty() && (i == 0 || !chapter.bookTitle.equals(markers.get(i - 1).bookTitle))) {
+        TextView bookTitle = Ui.weighted(this, chapter.bookTitle, 18, Ui.GOLD, 600);
+        bookTitle.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), 0, 0);
+        bookTitle.setOnClickListener(v -> {
+          pauseMusic();
+          if (audiobookPlayer.book() == null || !book.id.equals(audiobookPlayer.book().id))
+            audiobookPlayer.play(server(), book, chapter.fileIndex, chapter.startMs);
+          else audiobookPlayer.selectMarker(index);
+        });
+        chapters.addView(bookTitle, new LinearLayout.LayoutParams(-1, Ui.dp(this, 44)));
+      }
       LinearLayout row = new LinearLayout(this);
       row.setGravity(Gravity.CENTER_VERTICAL);
       row.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
@@ -3002,15 +3014,15 @@ public final class MainActivity extends android.app.Activity
       TextView chapterTitle = Ui.weighted(this, chapter.title, 14, Ui.INK, 600);
       chapterTitle.setSingleLine();
       row.addView(chapterTitle, new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1));
-      TextView duration = Ui.text(this, Format.time(chapter.duration), 12, Ui.QUIET);
+      TextView duration = Ui.text(this, Format.time((chapter.endMs - chapter.startMs) / 1000d), 12, Ui.QUIET);
       duration.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
       row.addView(duration, new LinearLayout.LayoutParams(Ui.dp(this, 70), Ui.dp(this, 52)));
       row.setOnClickListener(
           v -> {
             pauseMusic();
             if (audiobookPlayer.book() == null || !book.id.equals(audiobookPlayer.book().id))
-              audiobookPlayer.play(server(), book, index, 0);
-            else audiobookPlayer.select(index);
+              audiobookPlayer.play(server(), book, chapter.fileIndex, chapter.startMs);
+            else audiobookPlayer.selectMarker(index);
           });
       chapters.addView(row, new LinearLayout.LayoutParams(-1, Ui.dp(this, 53)));
     }
@@ -3040,16 +3052,16 @@ public final class MainActivity extends android.app.Activity
 
   private void refreshAudiobookPlayer() {
     if (!screen.equals("audiobook") || audiobookSeek == null) return;
-    Models.Song chapter = audiobookPlayer.chapter();
     int duration = audiobookPlayer.duration(), position = audiobookPlayer.position();
     audiobookSeek.setMax(Math.max(1, duration));
     audiobookSeek.setProgress(Math.min(position, Math.max(1, duration)));
     audiobookTime.setText(Format.time(position / 1000d));
     audiobookRemaining.setText("-" + Format.time(Math.max(0, duration - position) / 1000d));
-    audiobookChapter.setText(
-        chapter == null
-            ? "Ready to listen"
-            : "Chapter " + (audiobookPlayer.chapterIndex() + 1) + " · " + chapter.title);
+    Models.Album activeBook = audiobookPlayer.book();
+    List<Models.Bookmark> markers = activeBook == null ? List.of() : activeBook.navigation();
+    Models.Bookmark marker = markers.isEmpty() ? null : markers.get(audiobookPlayer.markerIndex());
+    audiobookChapter.setText(marker == null ? "Ready to listen" :
+        (marker.bookTitle.isEmpty() ? "" : marker.bookTitle + " · ") + marker.title);
     audiobookPlay.setImageResource(
         audiobookPlayer.playing() ? R.drawable.ic_pause : R.drawable.ic_play);
     audiobookPlay.setContentDescription(audiobookPlayer.playing() ? "Pause audiobook" : "Play audiobook");

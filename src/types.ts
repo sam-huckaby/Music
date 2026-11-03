@@ -102,6 +102,25 @@ export interface ArtistDetail extends Artist {
 
 export interface AlbumDetail extends Album {
   song?: Song[]
+  embeddedChapter?: EmbeddedChapter[]
+  bookGroup?: BookGroup[]
+}
+
+export interface EmbeddedChapter {
+  id: string
+  trackId: string
+  title: string
+  startMs: number
+  endMs: number
+}
+
+export interface BookGroup {
+  id: string
+  trackId: string
+  title: string
+  startMs: number
+  endMs: number
+  chapterIds: string[]
 }
 
 export interface SearchResults {

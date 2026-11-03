@@ -47,9 +47,40 @@ final class AudiobookPlayer {
     }
   }
 
+  int markerIndex() {
+    if (book == null) return 0;
+    List<Models.Bookmark> markers = book.navigation();
+    int active = 0;
+    for (int i = 0; i < markers.size(); i++) {
+      Models.Bookmark marker = markers.get(i);
+      if (marker.fileIndex == chapterIndex && position() >= marker.startMs) active = i;
+    }
+    return active;
+  }
+
+  void selectMarker(int index) {
+    if (book == null) return;
+    List<Models.Bookmark> markers = book.navigation();
+    if (index < 0 || index >= markers.size()) return;
+    Models.Bookmark marker = markers.get(index);
+    if (media != null && !loading && chapterIndex == marker.fileIndex) {
+      seekTo(marker.startMs);
+      if (!playing()) media.start();
+    } else {
+      save(false);
+      open(marker.fileIndex, marker.startMs, true);
+    }
+  }
+
   void toggle() {
     if (completed && book != null) {
-      open(0, 0, true);
+      if (book.groups.isEmpty()) open(0, 0, true);
+      else {
+        List<Models.Bookmark> markers = book.navigation();
+        for (int i = 0; i < markers.size(); i++) {
+          if (!markers.get(i).bookTitle.isEmpty()) { selectMarker(i); break; }
+        }
+      }
       return;
     }
     if (media == null) {
@@ -76,12 +107,16 @@ final class AudiobookPlayer {
   }
 
   void previous() {
-    if (position() > 5000) seekTo(0);
-    else if (chapterIndex > 0) select(chapterIndex - 1);
+    if (book == null) return;
+    List<Models.Bookmark> markers = book.navigation();
+    if (markers.isEmpty()) return;
+    int i = markerIndex();
+    if (position() > markers.get(i).startMs + 5000) selectMarker(i);
+    else selectMarker(i - 1);
   }
 
   void next() {
-    if (book != null && chapterIndex + 1 < book.songs.size()) select(chapterIndex + 1);
+    if (book != null) selectMarker(markerIndex() + 1);
   }
 
   void setSpeed(float value) {

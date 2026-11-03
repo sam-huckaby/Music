@@ -8,6 +8,7 @@ import { formatTime } from '../../src/components/Media'
 import { usePlayer } from '../../src/context/PlayerContext'
 import { useServers } from '../../src/context/ServerContext'
 import { artworkUrl, streamUrl, subsonic } from '../../src/lib/subsonic'
+import { audiobookNavigation, navigationIndex } from '../../src/lib/audiobookNavigation'
 import type { AlbumDetail, AudiobookProgress, ServerProfile } from '../../src/types'
 
 let stopBook: (() => void) | null = null
@@ -26,6 +27,8 @@ interface BookState {
   toggle: () => void
   seek: (seconds: number) => void
   chapter: (index: number) => void
+  marker: (index: number) => void
+  markerIndex: number
   restart: () => void
   setSpeed: (speed: number) => void
   stop: () => void
@@ -49,6 +52,7 @@ export function BookProvider({ children }: { children: ReactNode }) {
   const profileRef = useRef<ServerProfile | null>(null)
   const bookRef = useRef<AlbumDetail | null>(null)
   const indexRef = useRef(0)
+  const activeFileRef = useRef<string | null>(null)
   const pendingSeek = useRef(0)
   const scrobbleClock = useRef(0)
   const mp3Fallback = useRef(false)
@@ -70,6 +74,7 @@ export function BookProvider({ children }: { children: ReactNode }) {
     audioRef.current?.removeAttribute('src')
     audioRef.current?.load()
     bookRef.current = null
+    activeFileRef.current = null
     profileRef.current = null
     setBook(null)
     setPlaying(false)
@@ -163,7 +168,16 @@ export function BookProvider({ children }: { children: ReactNode }) {
     const server = profileRef.current
     const audio = audioRef.current
     if (!next || !server || !audio) return
+    if (index === indexRef.current && activeFileRef.current === next.id) {
+      completedRef.current = false
+      audio.currentTime = seconds
+      setPosition(seconds)
+      save(false)
+      if (autoplay) void audio.play().catch(() => setError('This chapter could not be played.'))
+      return
+    }
     changingRef.current = true
+    activeFileRef.current = next.id
     completedRef.current = false
     indexRef.current = index
     pendingSeek.current = Math.max(0, seconds)
@@ -189,6 +203,7 @@ export function BookProvider({ children }: { children: ReactNode }) {
   const start = (item: AlbumDetail, server: ServerProfile, progress?: AudiobookProgress, selected?: number) => {
     if (!item.song?.length) return
     save()
+    if (bookRef.current?.id !== item.id || profileRef.current?.id !== server.id) activeFileRef.current = null
     music.clear()
     bookRef.current = item
     profileRef.current = server
@@ -211,10 +226,24 @@ export function BookProvider({ children }: { children: ReactNode }) {
     save()
   }
   const chapter = (index: number) => { save(); load(index, 0, true) }
-  const restart = () => { save(); load(0, 0, true) }
+  const marker = (index: number) => {
+    const entry = bookRef.current && audiobookNavigation(bookRef.current)[index]
+    if (!entry) return
+    const fileIndex = bookRef.current?.song?.findIndex((song) => song.id === entry.track.id) ?? -1
+    save()
+    load(fileIndex, entry.startMs / 1000, true)
+  }
+  const markerIndex = navigationIndex(book ? audiobookNavigation(book) : [], book?.song?.[chapterIndex]?.id, position * 1000)
+  const restart = () => {
+    const entries = bookRef.current ? audiobookNavigation(bookRef.current) : []
+    const active = entries[navigationIndex(entries, bookRef.current?.song?.[indexRef.current]?.id, audioRef.current?.currentTime ? audioRef.current.currentTime * 1000 : 0)]
+    const first = active?.bookTitle ? entries.findIndex((entry) => entry.bookTitle === active.bookTitle) : -1
+    if (first >= 0) marker(first)
+    else { save(); load(0, 0, true) }
+  }
   const changeSpeed = (rate: number) => { setSpeedState(rate); if (audioRef.current) audioRef.current.playbackRate = rate }
 
-  const remoteChapter = useEffectEvent((index: number) => chapter(index))
+  const remoteChapter = useEffectEvent((index: number) => marker(index))
 
   useEffect(() => {
     if (!book || !('mediaSession' in navigator)) return
@@ -222,8 +251,8 @@ export function BookProvider({ children }: { children: ReactNode }) {
     const actions: Array<[MediaSessionAction, MediaSessionActionHandler]> = [
       ['play', () => { if (audioRef.current?.paused) void audioRef.current.play().catch(() => undefined) }],
       ['pause', () => audioRef.current?.pause()],
-      ['previoustrack', () => remoteChapter(Math.max(0, indexRef.current - 1))],
-      ['nexttrack', () => remoteChapter(Math.min((bookRef.current?.song?.length ?? 1) - 1, indexRef.current + 1))],
+      ['previoustrack', () => remoteChapter(Math.max(0, navigationIndex(bookRef.current ? audiobookNavigation(bookRef.current) : [], bookRef.current?.song?.[indexRef.current]?.id, audioRef.current?.currentTime ? audioRef.current.currentTime * 1000 : 0) - 1))],
+      ['nexttrack', () => remoteChapter(Math.min((bookRef.current ? audiobookNavigation(bookRef.current).length : 1) - 1, navigationIndex(bookRef.current ? audiobookNavigation(bookRef.current) : [], bookRef.current?.song?.[indexRef.current]?.id, audioRef.current?.currentTime ? audioRef.current.currentTime * 1000 : 0) + 1))],
       ['seekto', (details) => { if (details.seekTime !== undefined) seek(details.seekTime) }],
       ['seekbackward', (details) => seek((audioRef.current?.currentTime ?? 0) - (details.seekOffset ?? 10))],
       ['seekforward', (details) => seek((audioRef.current?.currentTime ?? 0) + (details.seekOffset ?? 30))],
@@ -238,7 +267,7 @@ export function BookProvider({ children }: { children: ReactNode }) {
     }
   }, [book])
 
-  return <BookContext.Provider value={{ book, chapterIndex, playing, loading, position, duration, speed, error, start, toggle, seek, chapter, restart, setSpeed: changeSpeed, stop }}>{children}</BookContext.Provider>
+  return <BookContext.Provider value={{ book, chapterIndex, markerIndex, playing, loading, position, duration, speed, error, start, toggle, seek, chapter, marker, restart, setSpeed: changeSpeed, stop }}>{children}</BookContext.Provider>
 }
 
 export function useBook() {
@@ -258,6 +287,7 @@ export function BookDetail() {
   if (book.error) return <div className="page error-panel">Could not load this audiobook. <button type="button" onClick={() => void book.refetch()}>Retry</button></div>
   if (!book.data) return <div className="page loading-copy">Opening this audiobook...</div>
   const item = book.data
+  const markers = audiobookNavigation(item)
   const active = playback.book?.id === item.id
   return <div className="page detail-page audiobook-detail">
     <button className="back-button" type="button" onClick={() => navigate(-1)}><ChevronLeft /> Back</button>
@@ -265,28 +295,29 @@ export function BookDetail() {
       <Artwork coverArt={item.coverArt ?? item.id} alt={`${item.name} cover`} size={512} />
       <div><p className="eyebrow">Audiobook</p><h1>{item.name}</h1>
         {item.artistId ? <Link className="artist-link" to={`/audiobooks/authors/${item.artistId}`}>{item.artist}</Link> : <p>{item.artist}</p>}
-        <p className="album-meta">{item.song?.length ?? 0} chapters · {formatTime(item.duration ?? 0)}</p>
+        <p className="album-meta">{markers.length} chapters · {formatTime(item.duration ?? 0)}</p>
       </div>
     </header>
     {active ? <section className="pwa-book-controls" aria-label="Audiobook player">
-      <h2>{item.song?.[playback.chapterIndex]?.title}</h2>
+      <h2>{markers[playback.markerIndex]?.bookTitle ? `${markers[playback.markerIndex].bookTitle} · ` : ''}{markers[playback.markerIndex]?.title}</h2>
       <input aria-label="Chapter position" type="range" min="0" max={Math.max(playback.duration, 1)} value={Math.min(playback.position, playback.duration || 1)} onChange={(event) => playback.seek(Number(event.target.value))} />
       <div className="pwa-times"><span>{formatTime(playback.position)}</span><span>{formatTime(playback.duration)}</span></div>
       <div className="pwa-book-transport">
-        <button aria-label="Previous chapter" type="button" onClick={() => playback.chapter(Math.max(0, playback.chapterIndex - 1))}><SkipBack /></button>
+        <button aria-label="Previous chapter" type="button" onClick={() => playback.marker(Math.max(0, playback.markerIndex - 1))}><SkipBack /></button>
         <button aria-label="Back 10 seconds" type="button" onClick={() => playback.seek(playback.position - 10)}><RotateCcw /></button>
         <button className="pwa-primary-play" aria-label={playback.playing ? 'Pause' : 'Play'} type="button" onClick={playback.toggle}>
           {playback.loading ? <LoaderCircle className="spin" /> : playback.playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
         </button>
         <button aria-label="Forward 30 seconds" type="button" onClick={() => playback.seek(playback.position + 30)}><RotateCw /></button>
-        <button aria-label="Next chapter" type="button" onClick={() => playback.chapter(Math.min((item.song?.length ?? 1) - 1, playback.chapterIndex + 1))}><SkipForward /></button>
+        <button aria-label="Next chapter" type="button" onClick={() => playback.marker(Math.min(markers.length - 1, playback.markerIndex + 1))}><SkipForward /></button>
       </div>
       <div className="pwa-book-options"><button type="button" onClick={playback.restart}>Restart book</button><label>Speed <select value={playback.speed} onChange={(event) => playback.setSpeed(Number(event.target.value))}>{speeds.map((speed) => <option value={speed} key={speed}>{speed}×</option>)}</select></label></div>
       {playback.error && <p role="alert" className="player-error">{playback.error}</p>}
     </section> : <button className="button" type="button" disabled={!item.song?.length || progress.isPending && !progress.error} onClick={() => playback.start(item, server, progress.data)}><Play /> {progress.isPending && !progress.error ? 'Loading progress...' : progress.data?.completed ? 'Restart book' : 'Resume book'}</button>}
     <h2>Chapters</h2>
-    <ol className="chapter-list">{item.song?.map((chapter, index) => <li key={chapter.id} className={active && playback.chapterIndex === index ? 'is-playing' : ''}>
-      <button type="button" onClick={() => active ? playback.chapter(index) : playback.start(item, server, undefined, index)}><span className="song-number">{index + 1}</span><span className="song-copy"><strong>{chapter.title}</strong><span>{formatTime(chapter.duration ?? 0)}</span></span></button>
+    <ol className="chapter-list">{markers.map((chapter, index) => <li key={`${chapter.track.id}-${chapter.id}`} className={active && playback.markerIndex === index ? 'is-playing' : ''}>
+      {chapter.bookTitle && (index === 0 || markers[index - 1].bookTitle !== chapter.bookTitle) && <button type="button" onClick={() => active ? playback.marker(index) : playback.start(item, server, { albumId: item.id, trackId: chapter.track.id, positionMs: chapter.startMs, completed: false })}><strong>{chapter.bookTitle}</strong></button>}
+      <button type="button" onClick={() => active ? playback.marker(index) : playback.start(item, server, { albumId: item.id, trackId: chapter.track.id, positionMs: chapter.startMs, completed: false })}><span className="song-number">{index + 1}</span><span className="song-copy"><strong>{chapter.title}</strong><span>{formatTime((chapter.endMs - chapter.startMs) / 1000)}</span></span></button>
     </li>)}</ol>
     {!item.song?.length && <p><BookOpen /> No playable chapters found.</p>}
   </div>

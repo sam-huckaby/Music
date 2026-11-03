@@ -8,7 +8,8 @@ import { formatTime } from '../components/Media'
 import { usePlayer } from '../context/PlayerContext'
 import { useServers } from '../context/ServerContext'
 import { streamUrl, subsonic } from '../lib/subsonic'
-import type { AlbumDetail, AudiobookProgress, Song } from '../types'
+import { audiobookNavigation, navigationIndex } from '../lib/audiobookNavigation'
+import type { AlbumDetail, AudiobookProgress } from '../types'
 import { ErrorPanel } from './Home'
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2]
@@ -29,6 +30,7 @@ function AudiobookPlayer({ book, saved }: { book: AlbumDetail; saved: AudiobookP
   const { activeServer: server } = useServers()
   const music = usePlayer()
   const chapters = book.song ?? []
+  const markers = audiobookNavigation(book)
   const savedIndex = Math.max(0, chapters.findIndex((chapter) => chapter.id === saved.trackId))
   const initialChapterIndex = saved.completed ? 0 : savedIndex
   const [chapterIndex, setChapterIndex] = useState(initialChapterIndex)
@@ -44,6 +46,14 @@ function AudiobookPlayer({ book, saved }: { book: AlbumDetail; saved: AudiobookP
   const transitioningRef = useRef(false)
   const chapterIndexRef = useRef(chapterIndex)
   const chapter = chapters[chapterIndex]
+  const activeMarker = navigationIndex(markers, chapter?.id, currentTime * 1000)
+
+  const jumpToMarker = (markerIndex: number) => {
+    const marker = markers[markerIndex]
+    if (!marker) return
+    const fileIndex = chapters.findIndex((track) => track.id === marker.track.id)
+    selectChapter(fileIndex, marker.startMs / 1000, true)
+  }
 
   const saveProgress = (completed = false) => {
     const audio = audioRef.current
@@ -177,24 +187,26 @@ function AudiobookPlayer({ book, saved }: { book: AlbumDetail; saved: AudiobookP
     <div className="page detail-page audiobook-detail">
       <header className="album-hero audiobook-hero">
         <div className="album-art-column"><button className="back-button" type="button" onClick={() => navigate(-1)}><ChevronLeft /> Back</button><Artwork coverArt={book.coverArt ?? book.id} alt={`${book.name} cover`} size={512} /></div>
-        <div><p className="eyebrow">Audiobook</p><h1>{book.name}</h1>{book.artistId ? <Link className="artist-link" to={`/audiobooks/authors/${book.artistId}`}>{book.artist}</Link> : <p>{book.artist ?? 'Unknown author'}</p>}<p className="album-meta">{[book.year, book.genre, `${chapters.length} chapters`, formatTime(book.duration ?? 0)].filter(Boolean).join(' · ')}</p></div>
+        <div><p className="eyebrow">Audiobook</p><h1>{book.name}</h1>{book.artistId ? <Link className="artist-link" to={`/audiobooks/authors/${book.artistId}`}>{book.artist}</Link> : <p>{book.artist ?? 'Unknown author'}</p>}<p className="album-meta">{[book.year, book.genre, `${markers.length} chapters`, formatTime(book.duration ?? 0)].filter(Boolean).join(' · ')}</p></div>
       </header>
 
       <section className="audiobook-player" aria-label="Audiobook player">
-        <div className="audiobook-now"><p className="eyebrow">Chapter {chapterIndex + 1} of {chapters.length}</p><h2>{chapter.title}</h2></div>
+        <div className="audiobook-now"><p className="eyebrow">Chapter {activeMarker + 1} of {markers.length}</p><h2>{markers[activeMarker]?.bookTitle ? `${markers[activeMarker].bookTitle} · ` : ''}{markers[activeMarker]?.title ?? chapter.title}</h2></div>
         <label className="seek-control"><span className="sr-only">Chapter position</span><input type="range" min="0" max={Math.max(duration, 1)} step="1" value={Math.min(currentTime, Math.max(duration, 1))} onChange={(event) => seek(Number(event.target.value))} /><div><span>{formatTime(currentTime)}</span><span>{formatTime(duration)}</span></div></label>
         <div className="transport audiobook-transport">
-          <button className="icon-button" type="button" onClick={() => selectChapter(chapterIndex - 1, 0, true)} disabled={chapterIndex === 0} aria-label="Previous chapter"><SkipBack fill="currentColor" /></button>
+          <button className="icon-button" type="button" onClick={() => jumpToMarker(activeMarker - 1)} disabled={activeMarker === 0} aria-label="Previous chapter"><SkipBack fill="currentColor" /></button>
           <button className="icon-button skip-time" type="button" onClick={() => seek(currentTime - 10)} aria-label="Back 10 seconds"><RotateCcw /><small>10</small></button>
           <button className="player-button player-button--large" type="button" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>{loading ? <LoaderCircle className="spin" /> : playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}</button>
           <button className="icon-button skip-time" type="button" onClick={() => seek(currentTime + 30)} aria-label="Forward 30 seconds"><RotateCw /><small>30</small></button>
-          <button className="icon-button" type="button" onClick={() => selectChapter(chapterIndex + 1, 0, true)} disabled={chapterIndex >= chapters.length - 1} aria-label="Next chapter"><SkipForward fill="currentColor" /></button>
+          <button className="icon-button" type="button" onClick={() => jumpToMarker(activeMarker + 1)} disabled={activeMarker >= markers.length - 1} aria-label="Next chapter"><SkipForward fill="currentColor" /></button>
         </div>
-        <div className="audiobook-options"><button className="text-button" type="button" onClick={restart}><RotateCcw /> Restart book</button><label>Speed <select value={speed} onChange={(event) => changeSpeed(Number(event.target.value))}>{SPEEDS.map((value) => <option value={value} key={value}>{value}x</option>)}</select></label></div>
+        <div className="audiobook-options"><button className="text-button" type="button" onClick={() => { const first = markers.findIndex((marker) => marker.bookTitle && marker.bookTitle === markers[activeMarker]?.bookTitle); if (first >= 0) jumpToMarker(first); else restart() }}><RotateCcw /> Restart book</button><label>Speed <select value={speed} onChange={(event) => changeSpeed(Number(event.target.value))}>{SPEEDS.map((value) => <option value={value} key={value}>{value}x</option>)}</select></label></div>
         {error && <p className="player-error" role="alert">{error}</p>}
       </section>
 
-      <section className="artist-section"><h2>Chapters</h2><ol className="chapter-list">{chapters.map((item: Song, index) => <li className={index === chapterIndex ? 'is-playing' : ''} key={item.id}><button type="button" onClick={() => selectChapter(index, 0, true)}><span className="song-number">{index + 1}</span><span className="song-copy"><strong>{item.title}</strong><span>{formatTime(item.duration ?? 0)}</span></span></button></li>)}</ol></section>
+      <section className="artist-section"><h2>Chapters</h2><ol className="chapter-list">{markers.map((item, index) => <li className={index === activeMarker ? 'is-playing' : ''} key={`${item.track.id}-${item.id}`}>
+        {item.bookTitle && (index === 0 || markers[index - 1].bookTitle !== item.bookTitle) && <button type="button" onClick={() => jumpToMarker(index)}><strong>{item.bookTitle}</strong></button>}
+        <button type="button" onClick={() => jumpToMarker(index)}><span className="song-number">{index + 1}</span><span className="song-copy"><strong>{item.title}</strong><span>{formatTime((item.endMs - item.startMs) / 1000)}</span></span></button></li>)}</ol></section>
     </div>
   )
 }

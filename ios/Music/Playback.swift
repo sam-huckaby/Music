@@ -180,9 +180,31 @@ struct QueueEntry: Identifiable {
         saveBookProgress()
         index = chapter; chapterIndex = chapter; loadCurrent()
     }
-    func previousChapter() { if position > 5 { seek(0) } else if index > 0 { saveBookProgress(); index -= 1; chapterIndex = index; loadCurrent() } }
-    func nextChapter() { if index + 1 < entries.count { saveBookProgress(); index += 1; chapterIndex = index; loadCurrent() } }
-    func restartBook() { guard !entries.isEmpty else { return }; index = 0; chapterIndex = 0; loadCurrent() }
+    var activeBookMarker: Int {
+        guard let book else { return 0 }
+        let markers = book.navigation
+        let last = markers.lastIndex { $0.fileIndex == chapterIndex && Double($0.startMs) <= position * 1000 }
+        return last ?? markers.firstIndex { $0.fileIndex == chapterIndex } ?? 0
+    }
+    func selectBookMarker(_ markerIndex: Int) {
+        guard let book, book.navigation.indices.contains(markerIndex) else { return }
+        let marker = book.navigation[markerIndex]
+        if chapterIndex == marker.fileIndex { seek(Double(marker.startMs) / 1000); resume() }
+        else { saveBookProgress(); index = marker.fileIndex; chapterIndex = index; loadCurrent(seek: Double(marker.startMs) / 1000) }
+    }
+    func previousChapter() {
+        guard let book, book.navigation.indices.contains(activeBookMarker) else { return }
+        let marker = book.navigation[activeBookMarker]
+        selectBookMarker(position > Double(marker.startMs) / 1000 + 5 ? activeBookMarker : activeBookMarker - 1)
+    }
+    func nextChapter() { selectBookMarker(activeBookMarker + 1) }
+    func restartBook() {
+        guard let book else { return }
+        let markers = book.navigation
+        if markers.indices.contains(activeBookMarker), let title = markers[activeBookMarker].bookTitle,
+           let first = markers.firstIndex(where: { $0.bookTitle == title }) { selectBookMarker(first) }
+        else { index = 0; chapterIndex = 0; loadCurrent() }
+    }
     func setSpeed(_ value: Double) { speed = value; audio.rate = playing ? Float(value) : 0; updateNowPlaying() }
 
     func toggle() { playing ? pause() : resume() }
@@ -303,7 +325,8 @@ struct QueueEntry: Identifiable {
     private func updateNowPlaying() {
         guard let song = current else { return }
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: song.title,
+            MPMediaItemPropertyTitle: book?.navigation.indices.contains(activeBookMarker) == true
+                ? (book?.navigation[activeBookMarker].title ?? song.title) : song.title,
             MPMediaItemPropertyArtist: book?.artist ?? song.artist ?? "Unknown artist",
             MPMediaItemPropertyAlbumTitle: book?.name ?? song.album ?? "",
             MPMediaItemPropertyPlaybackDuration: duration,
