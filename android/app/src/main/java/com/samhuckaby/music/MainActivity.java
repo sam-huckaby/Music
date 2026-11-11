@@ -36,6 +36,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -43,6 +44,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Spinner;
@@ -102,8 +105,12 @@ public final class MainActivity extends android.app.Activity
   private SeekBar audiobookSeek;
   private TextView audiobookTime, audiobookRemaining, audiobookChapter, audiobookError;
   private ImageButton audiobookPlay;
+  private Button audiobookPrevious, audiobookBackTen, audiobookForward, audiobookNext;
+  private Models.Album displayedAudiobook;
+  private Models.AudiobookProgress displayedAudiobookProgress;
   private View miniProgress, topSearch;
   private FrameLayout visualizationOverlay;
+  private TextClock visualizationClock;
   private MediaPlayer visualizationPlayer;
   private Surface visualizationSurface;
   private int visualizationSystemUiVisibility;
@@ -138,6 +145,7 @@ public final class MainActivity extends android.app.Activity
           queue = player.queue();
           player.setServer(store.active());
           bound = true;
+          updateKeepScreenOn();
           if (!initialized) {
             initialized = true;
             if (store.all().isEmpty()) showSetup();
@@ -154,13 +162,13 @@ public final class MainActivity extends android.app.Activity
           bound = false;
           player = null;
           queue = null;
+          updateKeepScreenOn();
         }
       };
 
   @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
-    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     immersive();
     Ui.calibrate(this);
     store = new ServerStore(this);
@@ -171,7 +179,10 @@ public final class MainActivity extends android.app.Activity
             api,
             new AudiobookPlayer.Listener() {
               public void changed() {
-                runOnUiThread(() -> refreshAudiobookPlayer());
+                runOnUiThread(() -> {
+                  updateKeepScreenOn();
+                  refreshAudiobookPlayer();
+                });
               }
 
               public void error(String message) {
@@ -224,6 +235,7 @@ public final class MainActivity extends android.app.Activity
   @Override
   protected void onStart() {
     super.onStart();
+    updateKeepScreenOn();
     bindingRequested =
         bindService(
             new Intent(this, PlaybackService.class), playbackConnection, Context.BIND_AUTO_CREATE);
@@ -263,6 +275,14 @@ public final class MainActivity extends android.app.Activity
   public void onWindowFocusChanged(boolean focus) {
     super.onWindowFocusChanged(focus);
     if (focus) immersive();
+  }
+
+  private void updateKeepScreenOn() {
+    boolean keepAwake = visualizationOverlay != null
+        || player != null && player.playing()
+        || audiobookPlayer != null && audiobookPlayer.playing();
+    if (keepAwake) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
   }
 
   private void buildShell(String destination) {
@@ -488,12 +508,18 @@ public final class MainActivity extends android.app.Activity
     if (screen.equals("audiobook") && !destination.equals("audiobook")) audiobookPlayer.pause();
     screen = destination;
     if (!destination.equals("audiobook")) {
+      displayedAudiobook = null;
+      displayedAudiobookProgress = null;
       audiobookSeek = null;
       audiobookTime = null;
       audiobookRemaining = null;
       audiobookChapter = null;
       audiobookError = null;
       audiobookPlay = null;
+      audiobookPrevious = null;
+      audiobookBackTen = null;
+      audiobookForward = null;
+      audiobookNext = null;
     }
     updateTopNav();
     refreshMiniVisibility();
@@ -2815,6 +2841,10 @@ public final class MainActivity extends android.app.Activity
   }
 
   private void showAudiobook(String id) {
+    displayedAudiobook = null;
+    displayedAudiobookProgress = null;
+    if (audiobookPlayer.book() != null && !audiobookPlayer.hasBook(server(), id))
+      audiobookPlayer.stop();
     setScreen("audiobook");
     if (detailBackStack.isEmpty()) detailBackStack.addLast(new Route("bookAlbums", null, 0));
     currentRoute = new Route("audiobook", id, 0);
@@ -2928,7 +2958,7 @@ public final class MainActivity extends android.app.Activity
 
           public void onStopTrackingTouch(SeekBar bar) {
             seeking[0] = false;
-            audiobookPlayer.seekTo(bar.getProgress());
+            if (audiobookPageIsActive()) audiobookPlayer.seekTo(bar.getProgress());
           }
         });
     playerCard.addView(audiobookSeek, new LinearLayout.LayoutParams(-1, Ui.dp(this, 30)));
@@ -2942,16 +2972,18 @@ public final class MainActivity extends android.app.Activity
     LinearLayout transport = new LinearLayout(this);
     transport.setGravity(Gravity.CENTER);
     Button previous = Ui.button(this, "Previous", false);
+    audiobookPrevious = previous;
     previous.setOnClickListener(v -> audiobookPlayer.previous());
     transport.addView(previous, new LinearLayout.LayoutParams(Ui.dp(this, 105), Ui.dp(this, 44)));
     Button backTen = Ui.button(this, "-10 sec", false);
+    audiobookBackTen = backTen;
     backTen.setOnClickListener(v -> audiobookPlayer.skipBy(-10000));
     transport.addView(backTen, new LinearLayout.LayoutParams(Ui.dp(this, 88), Ui.dp(this, 44)));
     audiobookPlay = playerButton(R.drawable.ic_play, "Play audiobook");
     audiobookPlay.setOnClickListener(
         v -> {
           pauseMusic();
-          if (audiobookPlayer.book() == null || !book.id.equals(audiobookPlayer.book().id)) {
+          if (!audiobookPlayer.hasBook(server(), book.id)) {
             int index = audiobookResumeIndex(book.songs, savedProgress);
             int position = savedProgress.completed() ? 0 : (int) savedProgress.positionMs();
             audiobookPlayer.play(server(), book, index, position);
@@ -2962,9 +2994,11 @@ public final class MainActivity extends android.app.Activity
     playParams.setMargins(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
     transport.addView(audiobookPlay, playParams);
     Button forward = Ui.button(this, "+30 sec", false);
+    audiobookForward = forward;
     forward.setOnClickListener(v -> audiobookPlayer.skipBy(30000));
     transport.addView(forward, new LinearLayout.LayoutParams(Ui.dp(this, 88), Ui.dp(this, 44)));
     Button next = Ui.button(this, "Next", false);
+    audiobookNext = next;
     next.setOnClickListener(v -> audiobookPlayer.next());
     transport.addView(next, new LinearLayout.LayoutParams(Ui.dp(this, 85), Ui.dp(this, 44)));
     Spinner speed = new Spinner(this);
@@ -2998,7 +3032,7 @@ public final class MainActivity extends android.app.Activity
         bookTitle.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), 0, 0);
         bookTitle.setOnClickListener(v -> {
           pauseMusic();
-          if (audiobookPlayer.book() == null || !book.id.equals(audiobookPlayer.book().id))
+          if (!audiobookPlayer.hasBook(server(), book.id))
             audiobookPlayer.play(server(), book, chapter.fileIndex, chapter.startMs);
           else audiobookPlayer.selectMarker(index);
         });
@@ -3020,13 +3054,15 @@ public final class MainActivity extends android.app.Activity
       row.setOnClickListener(
           v -> {
             pauseMusic();
-            if (audiobookPlayer.book() == null || !book.id.equals(audiobookPlayer.book().id))
+            if (!audiobookPlayer.hasBook(server(), book.id))
               audiobookPlayer.play(server(), book, chapter.fileIndex, chapter.startMs);
             else audiobookPlayer.selectMarker(index);
           });
       chapters.addView(row, new LinearLayout.LayoutParams(-1, Ui.dp(this, 53)));
     }
     page.addView(chapters);
+    displayedAudiobook = book;
+    displayedAudiobookProgress = savedProgress;
     refreshAudiobookPlayer();
   }
 
@@ -3051,21 +3087,47 @@ public final class MainActivity extends android.app.Activity
   }
 
   private void refreshAudiobookPlayer() {
-    if (!screen.equals("audiobook") || audiobookSeek == null) return;
-    int duration = audiobookPlayer.duration(), position = audiobookPlayer.position();
+    if (!screen.equals("audiobook") || audiobookSeek == null || displayedAudiobook == null
+        || !displayedAudiobook.id.equals(currentRoute.id())) return;
+    boolean active = audiobookPageIsActive();
+    int duration, position;
+    Models.Bookmark marker;
+    if (active) {
+      duration = audiobookPlayer.duration();
+      position = audiobookPlayer.position();
+      List<Models.Bookmark> markers = displayedAudiobook.navigation();
+      marker = markers.isEmpty() ? null : markers.get(audiobookPlayer.markerIndex());
+    } else {
+      int index = audiobookResumeIndex(displayedAudiobook.songs, displayedAudiobookProgress);
+      Models.Song track = displayedAudiobook.songs.isEmpty() ? null : displayedAudiobook.songs.get(index);
+      duration = track == null ? 0 : (int) Math.min(Integer.MAX_VALUE, (long) track.duration * 1000);
+      position = displayedAudiobookProgress.completed() ? 0 :
+          (int) Math.max(0, Math.min((long) duration, displayedAudiobookProgress.positionMs()));
+      marker = null;
+      for (Models.Bookmark item : displayedAudiobook.navigation()) {
+        if (item.fileIndex == index && item.startMs <= position) marker = item;
+      }
+    }
     audiobookSeek.setMax(Math.max(1, duration));
     audiobookSeek.setProgress(Math.min(position, Math.max(1, duration)));
+    audiobookSeek.setEnabled(active);
+    audiobookPrevious.setEnabled(active);
+    audiobookBackTen.setEnabled(active);
+    audiobookForward.setEnabled(active);
+    audiobookNext.setEnabled(active);
     audiobookTime.setText(Format.time(position / 1000d));
     audiobookRemaining.setText("-" + Format.time(Math.max(0, duration - position) / 1000d));
-    Models.Album activeBook = audiobookPlayer.book();
-    List<Models.Bookmark> markers = activeBook == null ? List.of() : activeBook.navigation();
-    Models.Bookmark marker = markers.isEmpty() ? null : markers.get(audiobookPlayer.markerIndex());
     audiobookChapter.setText(marker == null ? "Ready to listen" :
         (marker.bookTitle.isEmpty() ? "" : marker.bookTitle + " · ") + marker.title);
     audiobookPlay.setImageResource(
-        audiobookPlayer.playing() ? R.drawable.ic_pause : R.drawable.ic_play);
-    audiobookPlay.setContentDescription(audiobookPlayer.playing() ? "Pause audiobook" : "Play audiobook");
-    audiobookPlay.setAlpha(audiobookPlayer.loading() ? .45f : 1f);
+        active && audiobookPlayer.playing() ? R.drawable.ic_pause : R.drawable.ic_play);
+    audiobookPlay.setContentDescription(active && audiobookPlayer.playing() ? "Pause audiobook" : "Play audiobook");
+    audiobookPlay.setAlpha(active && audiobookPlayer.loading() ? .45f : 1f);
+  }
+
+  private boolean audiobookPageIsActive() {
+    return displayedAudiobook != null && displayedAudiobook.id.equals(currentRoute.id())
+        && audiobookPlayer.hasBook(server(), displayedAudiobook.id);
   }
 
   private void renderAlbum(LinearLayout page, Button back, View loading, Models.Album album) {
@@ -4241,6 +4303,10 @@ public final class MainActivity extends android.app.Activity
     return getPreferences(MODE_PRIVATE).getString("visualization_mode", "cover");
   }
 
+  private boolean visualizationShowsTime() {
+    return getPreferences(MODE_PRIVATE).getBoolean("visualization_show_time", true);
+  }
+
   private void openVisualization(Models.Song song) {
     if (visualizationOverlay != null || drawer == null) return;
     visualizationSystemUiVisibility = getWindow().getDecorView().getSystemUiVisibility();
@@ -4248,6 +4314,7 @@ public final class MainActivity extends android.app.Activity
     visualizationOverlay.setBackgroundColor(Color.BLACK);
     visualizationOverlay.setOnClickListener(v -> closeVisualization());
     drawer.addView(visualizationOverlay, new DrawerLayout.LayoutParams(-1, -1));
+    updateKeepScreenOn();
     getWindow()
         .getDecorView()
         .setSystemUiVisibility(
@@ -4264,6 +4331,7 @@ public final class MainActivity extends android.app.Activity
     if (visualizationOverlay == null) return;
     releaseVisualizationVideo();
     visualizationOverlay.removeAllViews();
+    visualizationClock = null;
     if ("night-woods".equals(visualizationMode())) {
       TextureView video = new TextureView(this);
       video.setSurfaceTextureListener(
@@ -4284,6 +4352,7 @@ public final class MainActivity extends android.app.Activity
       video.setOnClickListener(v -> closeVisualization());
       visualizationOverlay.addView(video, new FrameLayout.LayoutParams(-1, -1));
     } else renderCoverVisualization(song);
+    updateVisualizationClock();
     ImageButton settings = Ui.icon(this, R.drawable.ic_settings, "Visualization settings");
     settings.setAlpha(.5f);
     settings.setElevation(Ui.dp(this, 12));
@@ -4350,25 +4419,71 @@ public final class MainActivity extends android.app.Activity
     }
   }
 
+  private void updateVisualizationClock() {
+    if (visualizationOverlay == null) return;
+    if (visualizationClock != null) visualizationOverlay.removeView(visualizationClock);
+    visualizationClock = null;
+    if (!visualizationShowsTime()) return;
+    TextClock clock = new TextClock(this);
+    clock.setFormat12Hour("h:mm");
+    clock.setFormat24Hour("HH:mm");
+    clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, Ui.px(38));
+    clock.setTextColor(Color.WHITE);
+    clock.setTypeface(Ui.sans(this, 600));
+    clock.setGravity(Gravity.CENTER);
+    clock.setIncludeFontPadding(false);
+    clock.setBackground(Ui.background(Color.argb(150, 0, 0, 0), 12, this));
+    clock.setOnClickListener(v -> {});
+    FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+        Ui.dp(this, 192), Ui.dp(this, 60), Gravity.TOP | Gravity.START);
+    params.setMargins(Ui.dp(this, 16), Ui.dp(this, 16), 0, 0);
+    visualizationOverlay.addView(clock, params);
+    visualizationClock = clock;
+  }
+
   private void showVisualizationSettings(Models.Song song) {
     String[] labels = {"Album cover", "Steven and Alex in the Night Woods"};
     int checked = "night-woods".equals(visualizationMode()) ? 1 : 0;
+    LinearLayout options = new LinearLayout(this);
+    options.setOrientation(LinearLayout.VERTICAL);
+    options.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), 0);
+    RadioGroup modes = new RadioGroup(this);
+    for (int i = 0; i < labels.length; i++) {
+      RadioButton mode = new RadioButton(this);
+      mode.setId(View.generateViewId());
+      mode.setText(labels[i]);
+      mode.setTextColor(Ui.INK);
+      mode.setButtonTintList(ColorStateList.valueOf(Ui.GOLD));
+      mode.setTextSize(TypedValue.COMPLEX_UNIT_PX, Ui.px(14));
+      mode.setChecked(i == checked);
+      modes.addView(mode, new RadioGroup.LayoutParams(-1, Ui.dp(this, 36)));
+    }
+    options.addView(modes);
+    CheckBox showTime = new CheckBox(this);
+    showTime.setText("Show time");
+    showTime.setTextColor(Ui.INK);
+    showTime.setButtonTintList(ColorStateList.valueOf(Ui.GOLD));
+    showTime.setTextSize(TypedValue.COMPLEX_UNIT_PX, Ui.px(14));
+    showTime.setChecked(visualizationShowsTime());
+    options.addView(showTime, new LinearLayout.LayoutParams(-1, Ui.dp(this, 42)));
     AlertDialog dialog =
         new AlertDialog.Builder(this)
             .setTitle("Visualization")
-            .setSingleChoiceItems(
-                labels,
-                checked,
-                (d, which) -> {
-                  getPreferences(MODE_PRIVATE)
-                      .edit()
-                      .putString("visualization_mode", which == 1 ? "night-woods" : "cover")
-                      .apply();
-                  d.dismiss();
-                  renderVisualization(song);
-                })
+            .setView(options)
             .setNegativeButton("Cancel", null)
             .create();
+    modes.setOnCheckedChangeListener((group, id) -> {
+      int which = group.indexOfChild(group.findViewById(id));
+      getPreferences(MODE_PRIVATE).edit()
+          .putString("visualization_mode", which == 1 ? "night-woods" : "cover")
+          .apply();
+      dialog.dismiss();
+      renderVisualization(song);
+    });
+    showTime.setOnCheckedChangeListener((button, enabled) -> {
+      getPreferences(MODE_PRIVATE).edit().putBoolean("visualization_show_time", enabled).apply();
+      updateVisualizationClock();
+    });
     dialog.setOnShowListener(
         ignored -> {
           if (dialog.getWindow() != null)
@@ -4376,12 +4491,6 @@ public final class MainActivity extends android.app.Activity
           int titleId = getResources().getIdentifier("alertTitle", "id", "android");
           TextView title = titleId == 0 ? null : dialog.findViewById(titleId);
           if (title != null) title.setTextColor(Ui.INK);
-          android.widget.ListView options = dialog.getListView();
-          options.setBackgroundColor(Ui.SURFACE);
-          for (int i = 0; i < options.getChildCount(); i++) {
-            View option = options.getChildAt(i);
-            if (option instanceof TextView text) text.setTextColor(Ui.INK);
-          }
           dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Ui.MUTED);
         });
     dialog.show();
@@ -4392,6 +4501,8 @@ public final class MainActivity extends android.app.Activity
     releaseVisualizationVideo();
     drawer.removeView(visualizationOverlay);
     visualizationOverlay = null;
+    visualizationClock = null;
+    updateKeepScreenOn();
     getWindow().getDecorView().setSystemUiVisibility(visualizationSystemUiVisibility);
   }
 
@@ -4540,6 +4651,7 @@ public final class MainActivity extends android.app.Activity
     runOnUiThread(
         () -> {
           if (!bound) return;
+          updateKeepScreenOn();
           boolean currentChanged =
               screen.equals("now") && queue.currentOccurrence() != nowOccurrence;
           boolean queueOpen = drawer != null && drawer.isDrawerOpen(Gravity.RIGHT);

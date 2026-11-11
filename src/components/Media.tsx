@@ -8,15 +8,18 @@ import type { Album, Artist, Genre, Song } from '../types'
 import { genreColor, genreInitials } from '../lib/genres'
 import { ActionMenu } from './ActionMenu'
 import { Artwork } from './Artwork'
+import { ArtistLink } from './ArtistLink'
 import { PlaylistPicker } from './PlaylistPicker'
 
 export function AlbumCard({ album }: { album: Album }) {
   return (
-    <Link className="media-card" to={`/albums/${album.id}`}>
-      <Artwork coverArt={album.coverArt ?? album.id} alt={`${album.name} cover`} />
-      <strong>{album.name}</strong>
-      <span>{album.artist ?? 'Unknown artist'}</span>
-    </Link>
+    <div className="media-card">
+      <Link className="media-card-album" to={`/albums/${album.id}`}>
+        <Artwork coverArt={album.coverArt ?? album.id} alt={`${album.name} cover`} />
+        <strong>{album.name}</strong>
+      </Link>
+      <ArtistLink name={album.artist} id={album.artistId} />
+    </div>
   )
 }
 
@@ -86,15 +89,17 @@ export function SongList({
             ref={row ? virtualizer.measureElement : undefined}
             style={row ? { transform: `translateY(${row.start - scrollMargin}px)` } : undefined}
           >
-            <button className="song-main" type="button" onClick={() => playQueue(songs, index)}>
+            <div className="song-main">
               <span className="song-number">
                 {active && playing ? <span className="playing-bars">|||</span> : (song.track ?? index + 1)}
               </span>
               <span className="song-copy">
-                <strong>{song.title}</strong>
-                <span>{getSubtitle?.(song) ?? song.artist ?? song.album ?? 'Unknown artist'}</span>
+                <button className="song-play" type="button" onClick={() => playQueue(songs, index)}><strong>{song.title}</strong></button>
+                {getSubtitle ? <span>{getSubtitle(song)}</span> : song.artist
+                  ? <ArtistLink name={song.artist} id={song.artistId} />
+                  : <span>{song.album ?? 'Unknown artist'}</span>}
               </span>
-            </button>
+            </div>
             <span className="song-duration">{formatTime(song.duration ?? 0)}</span>
             <ActionMenu
               label={`More options for ${song.title}`}

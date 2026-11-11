@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronLeft, Home, Library as LibraryIcon, ListMusic, LoaderCircle, Pause, Play, Repeat, Search, Settings as SettingsIcon, Shuffle, SkipBack, SkipForward, Tags, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
-import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Artwork } from '../../src/components/Artwork'
+import { ArtistLink } from '../../src/components/ArtistLink'
 import { ServerForm } from '../../src/components/ServerForm'
 import { formatTime } from '../../src/components/Media'
 import { PlaylistPicker } from '../../src/components/PlaylistPicker'
@@ -65,10 +66,13 @@ export function Shell() {
     </header>}
     <main className="pwa-content"><Outlet /></main>
     {showMini && <div className="pwa-mini">
-      <button className="pwa-mini-track" type="button" onClick={() => navigate(book.book ? `/audiobooks/${book.book.id}` : '/now-playing')}>
+      <div className="pwa-mini-track">
+        <button className="pwa-mini-open" type="button" onClick={() => navigate(book.book ? `/audiobooks/${book.book.id}` : '/now-playing')}>
         <Artwork coverArt={current?.coverArt ?? current?.albumId ?? book.book?.coverArt} alt="" size={128} />
-        <span><strong>{currentMarker?.title ?? current?.title}</strong><small>{currentMarker?.bookTitle ?? book.book?.artist ?? current?.artist ?? 'Unknown artist'}</small></span>
-      </button>
+        <strong>{currentMarker?.title ?? current?.title}</strong></button>
+        {book.book ? <small>{currentMarker?.bookTitle ?? book.book.artist ?? 'Unknown author'}</small>
+          : current?.artist ? <ArtistLink name={current.artist} id={current.artistId} /> : <small>Unknown artist</small>}
+      </div>
       <button type="button" aria-label={(book.book ? book.playing : music.playing) ? 'Pause' : 'Play'} onClick={book.book ? book.toggle : music.toggle}>
         {(book.book ? book.playing : music.playing) ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
       </button>
@@ -110,9 +114,10 @@ export function MusicHome() {
   return <div className="page pwa-offline-home"><h1>Your music, wherever you go.</h1>
     <p className="pwa-muted">{offline.offline ? 'Downloaded music only' : 'Server unavailable · cached music'}</p>
     <div className="section-heading"><h2>Downloaded albums</h2><Link to="/downloads">See all ›</Link></div>
-    <div className="media-row">{saved.slice(0, 16).map((album) => <Link className="media-card" to={`/albums/${album.id}`} key={album.id}>
-      <Artwork coverArt={album.coverArt ?? album.id} alt="" /><strong>{album.name}</strong><span>{album.artist}</span>
-    </Link>)}</div>
+    <div className="media-row">{saved.slice(0, 16).map((album) => <div className="media-card" key={album.id}>
+      <Link className="media-card-album" to={`/albums/${album.id}`}><Artwork coverArt={album.coverArt ?? album.id} alt="" /><strong>{album.name}</strong></Link>
+      <ArtistLink name={album.artist} id={album.artistId} />
+    </div>)}</div>
     <div className="section-heading"><h2>Artists</h2><Link to="/downloads/artists">See all ›</Link></div>
     <p className="pwa-muted">{new Set(saved.map((album) => album.artist)).size} artists available offline</p>
     <div className="section-heading"><h2>Playlists</h2><Link to="/playlists">See all ›</Link></div>
@@ -126,9 +131,10 @@ export function OfflineLibrary() {
   const { albums } = useOffline()
   const saved = albums(server)
   return <div className="page pwa-offline-library"><h1>Downloaded albums</h1><p className="pwa-muted">Listen without a connection.</p>
-    <div className="media-grid">{saved.map((album) => <Link className="media-card" key={album.id} to={`/albums/${album.id}`}>
-      <Artwork coverArt={album.coverArt ?? album.id} alt="" /><strong>{album.name}</strong><span>{album.artist}</span>
-    </Link>)}</div>
+    <div className="media-grid">{saved.map((album) => <div className="media-card" key={album.id}>
+      <Link className="media-card-album" to={`/albums/${album.id}`}><Artwork coverArt={album.coverArt ?? album.id} alt="" /><strong>{album.name}</strong></Link>
+      <ArtistLink name={album.artist} id={album.artistId} />
+    </div>)}</div>
     {!saved.length && <p className="pwa-muted">No downloads yet. Open an album to save it.</p>}
   </div>
 }
@@ -173,10 +179,11 @@ export function OfflineGenre() {
 }
 
 export function MusicSearch() {
+  const [params] = useSearchParams()
   const { offline, albums, tracks } = useOffline()
   const server = useServers().activeServer!
   const [query, setQuery] = useState('')
-  if (!offline) return <SearchPage />
+  if (!offline) return <SearchPage key={params.get('artist') ?? ''} initialQuery={params.get('artist') ?? ''} />
   const needle = query.trim().toLocaleLowerCase()
   const matches = albums(server).filter((album) => `${album.name} ${album.artist ?? ''}`.toLocaleLowerCase().includes(needle))
   const songs = tracks.filter((item) => item.server === serverKey(server) && item.state === 'saved' && `${item.song.title} ${item.song.artist ?? ''}`.toLocaleLowerCase().includes(needle))
@@ -221,7 +228,7 @@ export function AlbumDetail() {
   return <div className="page detail-page pwa-album-detail">
     <button className="back-button" type="button" onClick={() => navigate(-1)}><ChevronLeft /> Back</button>
     <header className="album-hero"><Artwork coverArt={item.coverArt ?? item.id} alt={`${item.name} cover`} size={512} />
-      <div><p className="eyebrow">Album</p><h1>{item.name}</h1><span className="pwa-muted">{item.artist} · {songs.length} songs</span>
+      <div><p className="eyebrow">Album</p><h1>{item.name}</h1><p><ArtistLink name={item.artist} id={item.artistId} /></p><span className="pwa-muted">{songs.length} songs</span>
         <div className="pwa-album-actions"><button className="button" type="button" onClick={() => playQueue(songs)} disabled={!songs.length}><Play /> Play album</button>
           <button className="button button--secondary" type="button" onClick={() => allSaved ? void removeAlbum(server, item) : void saveAlbum(server, item)} disabled={offline && !allSaved}>
             {allSaved ? <Trash2 /> : <ArrowDown />} {allSaved ? 'Remove download' : 'Download album'}
@@ -242,7 +249,8 @@ export function NowPlaying() {
   return <div className="pwa-now">
     <div className="pwa-now-header"><button type="button" aria-label="Close now playing" onClick={() => navigate(-1)}><ChevronDown /></button><span>NOW PLAYING</span><button type="button" aria-label="Open queue" onClick={() => setQueueOpen(true)}><ListMusic /></button></div>
     <button className="pwa-now-cover" type="button" aria-label="Open visualization" onClick={() => setVisualOpen(true)}><Artwork coverArt={song.coverArt ?? song.albumId} alt="" size={700} /></button>
-    <div className="pwa-now-copy"><h1>{song.title}</h1><p>{song.artist} · {song.album}</p></div>
+    <div className="pwa-now-copy"><h1>{song.title}</h1><p><ArtistLink name={song.artist} id={song.artistId} /> · {song.albumId
+      ? <Link to={`/albums/${encodeURIComponent(song.albumId)}`}>{song.album}</Link> : song.album}</p></div>
     <div className="pwa-seek"><input aria-label="Track position" type="range" min="0" max={Math.max(1, music.duration)} value={Math.min(music.currentTime, music.duration || 1)} onChange={(event) => music.seek(Number(event.target.value))} /><span>{formatTime(music.currentTime)}</span><span>-{formatTime(Math.max(0, music.duration - music.currentTime))}</span></div>
     <div className="pwa-transport"><button type="button" aria-label="Repeat" aria-pressed={music.repeatEnabled} onClick={music.toggleRepeat}><Repeat /></button><button type="button" aria-label="Previous" onClick={music.previous}><SkipBack /></button>
       <button type="button" className="pwa-primary-play" aria-label={music.playing ? 'Pause' : 'Play'} onClick={music.toggle}>{music.loading ? <LoaderCircle className="spin" /> : music.playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}</button>

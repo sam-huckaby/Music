@@ -26,11 +26,13 @@ button, input, select { font-size: 16px; }
 .pwa-content .media-row { grid-auto-columns: 142px; gap: 13px; margin: 0 -17px; padding: 0 17px 13px; }
 .pwa-content .media-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 13px; }
 .pwa-content .media-card strong { font-size: 14px; }
+.pwa-content .artist-name-link { color: var(--gold); }
 .pwa-content .artwork { border-radius: 8px; }
 .pwa-content .album-hero, .pwa-content .audiobook-hero { display: flex; flex-direction: column; gap: 16px; align-items: stretch; }
 .pwa-content .album-hero > .artwork, .pwa-content .audiobook-hero > .artwork { width: min(250px, 70vw); align-self: center; }
 .pwa-content .album-hero h1 { font-size: 39px; }
 .pwa-content .album-meta { display: block; }
+.pwa-album-detail .album-hero p:has(.artist-name-link) { margin: 0 0 5px; }
 .pwa-content .artist-hero { margin: 0 -17px 22px; min-height: 120px; padding: 25px 17px; }
 .pwa-content .artist-hero h1 { font-size: 42px; }
 .pwa-content .search-box { top: calc(65px + env(safe-area-inset-top)); height: 54px; margin-bottom: 22px; }
@@ -51,14 +53,16 @@ button, input, select { font-size: 16px; }
 .pwa-tabs a svg { width: 24px; height: 24px; }
 .pwa-tabs a.active { color: var(--gold); }
 .pwa-mini { position: fixed; z-index: 39; right: 0; bottom: calc(69px + env(safe-area-inset-bottom)); left: 0; display: flex; align-items: center; gap: 5px; height: 60px; padding: 7px 10px; background: rgba(39,38,34,.98); border-top: 1px solid var(--line); backdrop-filter: blur(20px); }
-.pwa-mini > button:not(.pwa-mini-track) { display: grid; place-items: center; width: 40px; height: 44px; border: 0; background: none; }
+.pwa-mini > button { display: grid; place-items: center; width: 40px; height: 44px; border: 0; background: none; }
 .pwa-mini > button svg { width: 22px; }
-.pwa-mini-track { display: flex; align-items: center; min-width: 0; flex: 1; gap: 10px; padding: 0; border: 0; background: none; text-align: left; }
+.pwa-mini-track { display: flex; flex-direction: column; justify-content: center; min-width: 0; flex: 1; }
+.pwa-mini-open { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0; border: 0; color: inherit; background: none; text-align: left; }
+.pwa-mini-track > .artist-name-link, .pwa-mini-track > small { margin-left: 55px; }
 .pwa-mini-track .artwork { width: 45px; height: 45px; flex: none; }
 .pwa-mini-track span { min-width: 0; }
-.pwa-mini-track strong, .pwa-mini-track small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pwa-mini-track strong, .pwa-mini-track small, .pwa-mini-track .artist-name-link { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pwa-mini-track strong { font-size: 13px; }
-.pwa-mini-track small { color: var(--muted); font-size: 11px; }
+.pwa-mini-track small, .pwa-mini-track .artist-name-link { color: var(--muted); font-size: 11px; }
 .pwa-mini-progress { position: absolute; bottom: 0; left: 0; height: 2px; background: var(--gold); pointer-events: none; }
 
 .pwa-setup { width: min(100%, 580px); min-height: 100dvh; margin: auto; padding: calc(35px + env(safe-area-inset-top)) 20px calc(30px + env(safe-area-inset-bottom)); background: #11110f; }
@@ -80,12 +84,13 @@ button, input, select { font-size: 16px; }
 .pwa-album-actions .button { min-height: 42px; padding: 0 13px; font-size: 13px; }
 .pwa-song-list { margin: 20px 0; padding: 0; list-style: none; }
 .pwa-song-list > li { display: flex; align-items: center; min-height: 58px; gap: 6px; border-top: 1px solid var(--line); }
-.pwa-song-title { display: flex; flex: 1; min-width: 0; align-items: center; gap: 11px; border: 0; padding: 4px; background: none; text-align: left; }
+.pwa-song-title { display: flex; flex: 1; min-width: 0; align-items: center; gap: 11px; padding: 4px; text-align: left; }
+.pwa-song-play { display: block; max-width: 100%; padding: 0; border: 0; color: inherit; background: none; text-align: left; }
 .pwa-song-title > small { width: 25px; flex: none; color: var(--muted); text-align: center; }
 .pwa-song-title > span { min-width: 0; }
-.pwa-song-title strong, .pwa-song-title span small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pwa-song-title strong, .pwa-song-title span small, .pwa-song-title .artist-name-link { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pwa-song-title strong { font-size: 13px; }
-.pwa-song-title span small, .pwa-song-time { color: var(--muted); font-size: 11px; }
+.pwa-song-title span small, .pwa-song-title .artist-name-link, .pwa-song-time { color: var(--muted); font-size: 11px; }
 .pwa-download-status { max-width: 70px; color: var(--gold); font-size: 10px; text-transform: capitalize; }
 .pwa-song-menu { position: relative; }
 .pwa-song-menu summary { display: grid; place-items: center; width: 40px; height: 44px; cursor: pointer; list-style: none; font-size: 22px; }

@@ -128,7 +128,7 @@ describe('PWA playlists', () => {
     vi.spyOn(subsonic, 'getPlaylists').mockResolvedValue([playlist])
     const update = vi.spyOn(subsonic, 'updatePlaylist').mockResolvedValue()
     localStorage.setItem('music-servers-v1', JSON.stringify({ profiles: [server], activeId: server.id }))
-    const renderList = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ServerProvider><PwaSongList songs={[repeat]} album={null} /></ServerProvider></QueryClientProvider>)
+    const renderList = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ServerProvider><MemoryRouter><PwaSongList songs={[repeat]} album={null} /></MemoryRouter></ServerProvider></QueryClientProvider>)
     renderList()
     fireEvent.click(screen.getByLabelText('Options for Repeat'))
     fireEvent.click(await screen.findByRole('button', { name: 'Add to playlist' }))

@@ -12,6 +12,7 @@ import {
 import { useServers } from '../../src/context/ServerContext'
 import { Shell, Setup, Library, Settings, MusicSearch, OfflineLibrary, OfflineArtists, OfflineArtist, OfflineGenres, OfflineGenre, MusicHome, AlbumDetail, NowPlaying } from './screens'
 import { BookDetail } from './books'
+import { ResolveArtist } from './artist-links'
 
 function Protected() {
   return useServers().activeServer ? <Shell /> : <Navigate to="/setup" replace />
@@ -24,6 +25,7 @@ export default function App() {
       <Route index element={<MusicHome />} />
       <Route path="library" element={<Library />} />
       <Route path="artists" element={<ArtistsPage />} />
+      <Route path="artists/resolve/:artistName" element={<ResolveArtist />} />
       <Route path="artists/:artistId" element={<ArtistPage />} />
       <Route path="albums" element={<AlbumsPage />} />
       <Route path="albums/:albumId" element={<AlbumDetail />} />

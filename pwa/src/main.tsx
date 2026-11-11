@@ -7,6 +7,7 @@ import { PreferencesProvider } from '../../src/context/PreferencesContext'
 import { ServerProvider } from '../../src/context/ServerContext'
 import { musicSource, OfflineProvider } from './offline'
 import { BookProvider, stopActiveBook } from './books'
+import { PwaArtistLinks } from './artist-links'
 import App from './App'
 import '../../src/index.css'
 import './style.css'
@@ -27,7 +28,7 @@ createRoot(document.getElementById('root')!).render(
           <ServerProvider>
             <OfflineProvider>
               <PlayerProvider sourceUrl={musicSource} mediaSessionControls onMusicStart={stopActiveBook}>
-                <BookProvider><App /></BookProvider>
+                <BookProvider><PwaArtistLinks><App /></PwaArtistLinks></BookProvider>
               </PlayerProvider>
             </OfflineProvider>
           </ServerProvider>

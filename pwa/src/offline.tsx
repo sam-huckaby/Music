@@ -81,6 +81,8 @@ export function savedAlbums(tracks: DownloadedTrack[], server: ServerProfile): A
   for (const record of tracks) {
     if (record.server !== serverKey(server) || record.state !== 'saved') continue
     const album = albums.get(record.album.id) ?? { ...record.album, song: [] }
+    if (!album.artistId && record.album.artistId) album.artistId = record.album.artistId
+    if (!album.artistId && album.artist === record.song.artist && record.song.artistId) album.artistId = record.song.artistId
     album.song = [...(album.song ?? []), record.song].sort((a, b) => (a.track ?? 0) - (b.track ?? 0))
     albums.set(album.id, album)
   }
@@ -154,7 +156,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     const key = trackKey(server, song)
     const existing = tracks.find((item) => item.key === key)
     const metadata = album ?? { id: song.albumId ?? `song:${song.id}`, name: song.album ?? song.title, artist: song.artist, artistId: song.artistId, coverArt: song.coverArt }
-    const albumMetadata = { ...metadata, song: undefined }
+    const albumMetadata = { ...metadata, artistId: metadata.artistId ??
+      (metadata.artist === song.artist ? song.artistId : undefined), song: undefined }
     const record: DownloadedTrack = {
       key, server: serverKey(server), song, album: albumMetadata, state: existing?.state === 'saved' ? 'saved' : 'queued',
       direct: !fromAlbum || existing?.direct === true, fromAlbum: fromAlbum || existing?.fromAlbum === true,

@@ -31,6 +31,11 @@ Visit `https://YOUR-HOST/pwa/` in Safari, use **Share → Add to Home Screen**, 
 
 Music uses a single `HTMLAudioElement` kept alive as you browse. Audiobooks have a second persistent player; starting either one stops the other. Where supported, Media Session exposes metadata, artwork, play/pause, seeking, and next/previous on the lock screen. The service worker caches the app shell and downloaded music and serves saved MP3s with byte-range responses for seeking. Downloads can be saved/removed by song or album; Settings shows failures and lets you retry or clear them. Use **Library → Downloaded music only** to browse without a connection.
 
+Artist names link to the artist page independently of the surrounding album or
+play controls. Saved tracks retain their artist IDs for offline artist browsing;
+when the server supplies only a name, the PWA resolves an exact artist match
+before opening a page.
+
 The PWA also saves each server's playlist names and ordered song lists in IndexedDB while connected. In **Downloaded music only** mode, or when playlist requests fail, cached playlists remain available read-only. Playing one skips songs that are not downloaded while preserving the order and duplicate occurrences of saved songs. Reconnect to create, edit, delete, or add to playlists; caching a playlist does not download its audio.
 
 Lock-screen playback is **best effort** on iOS: the browser controls whether a Home Screen web app keeps playing or runs the next-track handler after locking or suspending the page. A service worker cannot run the audio player or finish downloads in the background, so keep the PWA open while saving albums. Verify uninterrupted playback, automatic transitions, audiobook progress, and remote controls on the actual phone. Browser storage can also be evicted by iOS when space is low; keep essential media backed up on the Navidrome server.

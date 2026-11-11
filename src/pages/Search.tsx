@@ -1,14 +1,16 @@
 import { useDeferredValue, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Search, X } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import { AlbumCard, ArtistCard, SongList } from '../components/Media'
 import { useServers } from '../context/ServerContext'
 import { subsonic } from '../lib/subsonic'
 import { ErrorPanel } from './Home'
 
-export function SearchPage() {
+export function SearchPage({ initialQuery = '' }: { initialQuery?: string }) {
   const { activeServer } = useServers()
-  const [query, setQuery] = useState('')
+  const [params] = useSearchParams()
+  const [query, setQuery] = useState(() => initialQuery || params.get('artist') || '')
   const deferredQuery = useDeferredValue(query.trim())
   const results = useQuery({
     queryKey: ['search', activeServer!.id, deferredQuery],

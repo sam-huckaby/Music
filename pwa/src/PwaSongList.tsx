@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { formatTime } from '../../src/components/Media'
+import { ArtistLink } from '../../src/components/ArtistLink'
 import { PlaylistPicker } from '../../src/components/PlaylistPicker'
 import { useQueuePlayer } from '../../src/context/PlayerContext'
 import { useServers } from '../../src/context/ServerContext'
@@ -14,7 +15,10 @@ export function PwaSongList({ songs, album, label = 'Songs', allowPlaylistEdits 
   const { readOnly } = usePlaylistMode()
   const [playlistSong, setPlaylistSong] = useState<Song | null>(null)
   return <ol className="pwa-song-list" aria-label={label}>{songs.map((song, index) => <li key={`${song.id}-${index}`}>
-    <button className="pwa-song-title" type="button" onClick={() => playQueue(songs, index)}><small>{song.track ?? index + 1}</small><span><strong>{song.title}</strong><small>{song.artist ?? song.album ?? 'Unknown artist'}</small></span></button>
+    <div className="pwa-song-title"><small>{song.track ?? index + 1}</small><span>
+      <button type="button" className="pwa-song-play" onClick={() => playQueue(songs, index)}><strong>{song.title}</strong></button>
+      {song.artist ? <ArtistLink name={song.artist} id={song.artistId} /> : <small>{song.album ?? 'Unknown artist'}</small>}
+    </span></div>
     <span className="pwa-song-time">{formatTime(song.duration ?? 0)}</span>
     {state(server, song) && <small className="pwa-download-status">{state(server, song) === 'saved' ? 'Saved' : state(server, song)}</small>}
     <details className="pwa-song-menu"><summary aria-label={`Options for ${song.title}`}>···</summary><div>

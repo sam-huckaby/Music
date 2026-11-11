@@ -25,6 +25,15 @@ describe('offline media storage', () => {
     expect(mediaPath(trackKey(server, a))).not.toContain('secret')
   })
 
+  it('retains artist IDs on downloaded albums, including records whose album metadata omitted one', () => {
+    const song = { id: 'track', title: 'Track', artist: 'The band', artistId: 'band-id', albumId: 'album' }
+    const album = { id: 'album', name: 'The album', artist: 'The band' }
+    expect(savedAlbums([{ key: trackKey(server, song), server: serverKey(server), song, album,
+      state: 'saved', direct: true, fromAlbum: false, bytes: 10 }], server)).toEqual([
+      { ...album, artistId: 'band-id', song: [song] },
+    ])
+  })
+
   it('responds with seekable partial audio and a 416 for out-of-range seeks', async () => {
     const hooks = new Map<string, (event: { request: Request; respondWith: (response: Promise<Response>) => void }) => void>()
     const body = new Response(new Uint8Array([0, 1, 2, 3, 4, 5]), { headers: { 'Content-Type': 'audio/mpeg' } })

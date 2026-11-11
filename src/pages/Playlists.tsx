@@ -4,6 +4,7 @@ import { Check, ChevronLeft, Pencil, Play, Search, Trash2, X } from 'lucide-reac
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { NewPlaylistCard, PlaylistCard, PlaylistCircle } from '../components/PlaylistCard'
 import { formatTime, SongList } from '../components/Media'
+import { ArtistLink } from '../components/ArtistLink'
 import { useQueuePlayer } from '../context/PlayerContext'
 import { useServers } from '../context/ServerContext'
 import { subsonic } from '../lib/subsonic'
@@ -193,11 +194,11 @@ export function PlaylistEditorPage() {
         {results.isLoading && <div className="loading-copy">Searching songs...</div>}
         {results.error && <ErrorPanel error={results.error} retry={() => void results.refetch()} />}
         {deferredSearch === search.trim() && results.data?.length === 0 && <p className="playlist-hint">No songs found.</p>}
-        <ul className="playlist-pick-list" aria-label="Song search results">{deferredSearch === search.trim() && results.data?.map((song) => <li key={song.id}><button type="button" onClick={() => add(song)} aria-label={`Add ${song.title} to playlist`}><span className="song-copy"><strong>{song.title}</strong><span>{song.artist ?? song.album ?? 'Unknown artist'}</span></span><span className="playlist-check">{inPlaylist.has(song.id) ? <Check aria-label="In playlist" /> : '+'}</span></button></li>)}</ul>
+        <ul className="playlist-pick-list" aria-label="Song search results">{deferredSearch === search.trim() && results.data?.map((song) => <li key={song.id}><button type="button" onClick={() => add(song)} aria-label={`Add ${song.title} to playlist`}><span className="song-copy"><strong>{song.title}</strong></span><span className="playlist-check">{inPlaylist.has(song.id) ? <Check aria-label="In playlist" /> : '+'}</span></button>{song.artist ? <ArtistLink name={song.artist} id={song.artistId} className="playlist-artist-link" /> : <span className="playlist-artist-link">{song.album ?? 'Unknown artist'}</span>}</li>)}</ul>
       </> : <>
         <h3>Current playlist</h3>
         {!songs.length && <p className="playlist-hint">Search for songs above to start your playlist.</p>}
-        <ol className="playlist-current-list" aria-label="Current playlist">{songs.map((song, index) => <li key={`${index}-${song.id}`}><span className="playlist-position">{index + 1}</span><span className="song-copy"><strong>{song.title}</strong><span>{song.artist ?? song.album ?? 'Unknown artist'}</span></span><button type="button" aria-label={`Remove occurrence ${index + 1} of ${song.title}`} onClick={() => remove(index)} disabled={busy}><Trash2 /></button></li>)}</ol>
+        <ol className="playlist-current-list" aria-label="Current playlist">{songs.map((song, index) => <li key={`${index}-${song.id}`}><span className="playlist-position">{index + 1}</span><span className="song-copy"><strong>{song.title}</strong>{song.artist ? <ArtistLink name={song.artist} id={song.artistId} /> : <span>{song.album ?? 'Unknown artist'}</span>}</span><button type="button" aria-label={`Remove occurrence ${index + 1} of ${song.title}`} onClick={() => remove(index)} disabled={busy}><Trash2 /></button></li>)}</ol>
       </>}
     </section>
     {confirmDelete && <DeletePlaylistDialog name={name} deleting={deleting} error={deleteError} onCancel={() => { setConfirmDelete(false); deleteButtonRef.current?.focus() }} onConfirm={() => void deletePlaylist()} />}

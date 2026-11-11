@@ -43,9 +43,10 @@ export function ArtistPage() {
       if (!song.albumId || !song.album || ownedAlbumIds.has(song.albumId)) return []
       return [[song.albumId, {
         id: song.albumId,
-        name: song.album,
-        artist: song.artist,
-        coverArt: song.coverArt,
+         name: song.album,
+         artist: song.artist,
+         artistId: song.artistId,
+         coverArt: song.coverArt,
         year: song.year,
       }]]
     }),

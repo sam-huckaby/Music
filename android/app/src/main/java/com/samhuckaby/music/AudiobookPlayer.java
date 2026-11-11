@@ -1,10 +1,13 @@
 package com.samhuckaby.music;
 
 import android.content.Context;
-import android.media.MediaPlayer;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
+import androidx.media3.common.Player;
+import androidx.media3.exoplayer.ExoPlayer;
 import java.util.List;
 
 final class AudiobookPlayer {
@@ -21,8 +24,9 @@ final class AudiobookPlayer {
   private Listener listener;
   private Models.Server server;
   private Models.Album book;
-  private MediaPlayer media;
+  private ExoPlayer media;
   private int chapterIndex = -1, token, tickCount;
+  private long pendingSeekMs = -1;
   private boolean loading, completed;
   private float speed = 1f;
 
@@ -65,7 +69,7 @@ final class AudiobookPlayer {
     Models.Bookmark marker = markers.get(index);
     if (media != null && !loading && chapterIndex == marker.fileIndex) {
       seekTo(marker.startMs);
-      if (!playing()) media.start();
+      media.play();
     } else {
       save(false);
       open(marker.fileIndex, marker.startMs, true);
@@ -78,7 +82,10 @@ final class AudiobookPlayer {
       else {
         List<Models.Bookmark> markers = book.navigation();
         for (int i = 0; i < markers.size(); i++) {
-          if (!markers.get(i).bookTitle.isEmpty()) { selectMarker(i); break; }
+          if (!markers.get(i).bookTitle.isEmpty()) {
+            selectMarker(i);
+            break;
+          }
         }
       }
       return;
@@ -91,19 +98,19 @@ final class AudiobookPlayer {
     if (media.isPlaying()) {
       media.pause();
       save(false);
-    } else media.start();
+    } else media.play();
     notifyChanged();
   }
 
   void seekTo(int positionMs) {
     if (media == null || loading) return;
-    media.seekTo(Math.max(0, Math.min(positionMs, duration())));
-    save(false);
+    pendingSeekMs = Math.max(0, Math.min((long) positionMs, duration()));
+    media.seekTo(pendingSeekMs);
     notifyChanged();
   }
 
   void skipBy(int deltaMs) {
-    seekTo(position() + deltaMs);
+    seekTo((int) ((pendingSeekMs >= 0 ? pendingSeekMs : position()) + deltaMs));
   }
 
   void previous() {
@@ -121,7 +128,7 @@ final class AudiobookPlayer {
 
   void setSpeed(float value) {
     speed = value;
-    applySpeed();
+    if (media != null) media.setPlaybackParameters(new PlaybackParameters(speed));
     notifyChanged();
   }
 
@@ -134,23 +141,19 @@ final class AudiobookPlayer {
     loading = true;
     notifyChanged();
     try {
-      MediaPlayer next = new MediaPlayer();
+      ExoPlayer next = new ExoPlayer.Builder(context).build();
       media = next;
-      next.setDataSource(context, android.net.Uri.parse(api.audiobookStream(server, chapter())));
-      next.setOnPreparedListener(
-          value -> {
-            if (currentToken != token || value != media) return;
+      next.addListener(new Player.Listener() {
+        @Override
+        public void onPlaybackStateChanged(int state) {
+          if (currentToken != token || next != media) return;
+          if (state == Player.STATE_READY) {
             loading = false;
-            if (positionMs > 0) value.seekTo(Math.min(positionMs, value.getDuration()));
-            applySpeed();
-            if (autoplay) value.start();
+            pendingSeekMs = -1;
             save(false);
             scheduleTick();
             notifyChanged();
-          });
-      next.setOnCompletionListener(
-          value -> {
-            if (currentToken != token || value != media) return;
+          } else if (state == Player.STATE_ENDED) {
             if (book != null && chapterIndex + 1 < book.songs.size()) {
               save(false);
               open(chapterIndex + 1, 0, true);
@@ -159,28 +162,39 @@ final class AudiobookPlayer {
               save(true);
               notifyChanged();
             }
-          });
-      next.setOnErrorListener(
-          (value, what, extra) -> {
-            if (currentToken != token || value != media) return true;
-            releaseMedia();
-            if (listener != null) listener.error("Could not play this audiobook chapter.");
-            notifyChanged();
-            return true;
-          });
-      next.prepareAsync();
+          }
+        }
+
+        @Override
+        public void onPositionDiscontinuity(
+            Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
+          if (currentToken != token || next != media || reason != Player.DISCONTINUITY_REASON_SEEK) return;
+          pendingSeekMs = -1;
+          if (next.getPlaybackState() == Player.STATE_READY) save(false);
+          notifyChanged();
+        }
+
+        @Override
+        public void onIsPlayingChanged(boolean isPlaying) {
+          if (currentToken == token && next == media) notifyChanged();
+        }
+
+        @Override
+        public void onPlayerError(PlaybackException error) {
+          if (currentToken != token || next != media) return;
+          releaseMedia();
+          if (listener != null) listener.error("Could not play this audiobook chapter.");
+          notifyChanged();
+        }
+      });
+      next.setPlaybackParameters(new PlaybackParameters(speed));
+      next.setMediaItem(MediaItem.fromUri(api.audiobookStream(server, chapter())), positionMs);
+      next.setPlayWhenReady(autoplay);
+      next.prepare();
     } catch (Exception e) {
-      loading = false;
       releaseMedia();
       if (listener != null) listener.error("Could not play this audiobook chapter.");
-    }
-  }
-
-  private void applySpeed() {
-    if (media == null || loading || Build.VERSION.SDK_INT < 23) return;
-    try {
-      media.setPlaybackParams(media.getPlaybackParams().setSpeed(speed));
-    } catch (IllegalStateException ignored) {
+      notifyChanged();
     }
   }
 
@@ -198,7 +212,7 @@ final class AudiobookPlayer {
 
   void save(boolean completed) {
     Models.Song current = chapter();
-    if (server == null || book == null || current == null) return;
+    if (server == null || book == null || current == null || pendingSeekMs >= 0 && !completed) return;
     api.saveAudiobookProgress(
         server, book.id, current.id, position(), completed, ignored -> {}, ignored -> {});
   }
@@ -216,7 +230,7 @@ final class AudiobookPlayer {
   }
 
   void stop() {
-    save(false);
+    save(completed);
     releaseMedia();
     book = null;
     chapterIndex = -1;
@@ -234,19 +248,20 @@ final class AudiobookPlayer {
   private void releaseMedia() {
     main.removeCallbacks(tick);
     token++;
-    if (media != null) {
-      try {
-        media.reset();
-      } catch (Exception ignored) {
-      }
-      media.release();
-      media = null;
-    }
+    pendingSeekMs = -1;
+    ExoPlayer old = media;
+    media = null;
+    if (old != null) old.release();
     loading = false;
   }
 
   Models.Album book() {
     return book;
+  }
+
+  boolean hasBook(Models.Server currentServer, String bookId) {
+    return book != null && server != null && currentServer != null
+        && book.id.equals(bookId) && server.id.equals(currentServer.id);
   }
 
   Models.Song chapter() {
@@ -263,27 +278,17 @@ final class AudiobookPlayer {
   }
 
   boolean playing() {
-    try {
-      return media != null && !loading && media.isPlaying();
-    } catch (IllegalStateException ignored) {
-      return false;
-    }
+    return media != null && media.isPlaying();
   }
 
   int position() {
-    try {
-      return media == null || loading ? 0 : media.getCurrentPosition();
-    } catch (IllegalStateException ignored) {
-      return 0;
-    }
+    return media == null || loading ? 0 : (int) Math.min(Integer.MAX_VALUE, Math.max(0, media.getCurrentPosition()));
   }
 
   int duration() {
-    try {
-      return media == null || loading ? 0 : media.getDuration();
-    } catch (IllegalStateException ignored) {
-      return 0;
-    }
+    if (media == null || loading) return 0;
+    long value = media.getDuration();
+    return value > 0 ? (int) Math.min(value, Integer.MAX_VALUE) : 0;
   }
 
   float speed() {

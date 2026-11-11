@@ -64,4 +64,9 @@ bun run build
 - In-memory playback queue, scrobbling, seeking, and skip controls
 - Persistent mini-player and full-screen Now Playing view
 - Full-viewport Now Playing visualization with persisted album-cover and muted video modes
+- Optional top-left time in the Android visualization (enabled by default,
+  toggled from the visualization gear); follows the device's 12/24-hour format
+- On Android, the screen stays awake during music or audiobook playback and while
+  the Now Playing visualization is open; when paused outside visualization, the
+  device's normal screensaver timeout applies
 - Compact landscape styling for a 960x480 Android display
