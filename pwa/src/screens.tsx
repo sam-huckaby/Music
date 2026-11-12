@@ -66,13 +66,12 @@ export function Shell() {
     </header>}
     <main className="pwa-content"><Outlet /></main>
     {showMini && <div className="pwa-mini">
-      <div className="pwa-mini-track">
-        <button className="pwa-mini-open" type="button" onClick={() => navigate(book.book ? `/audiobooks/${book.book.id}` : '/now-playing')}>
+      <button className="pwa-mini-track" type="button" onClick={() => navigate(book.book ? `/audiobooks/${book.book.id}` : '/now-playing')} aria-label="Open Now Playing">
         <Artwork coverArt={current?.coverArt ?? current?.albumId ?? book.book?.coverArt} alt="" size={128} />
-        <strong>{currentMarker?.title ?? current?.title}</strong></button>
-        {book.book ? <small>{currentMarker?.bookTitle ?? book.book.artist ?? 'Unknown author'}</small>
-          : current?.artist ? <ArtistLink name={current.artist} id={current.artistId} /> : <small>Unknown artist</small>}
-      </div>
+        <span className="pwa-mini-copy"><strong>{currentMarker?.title ?? current?.title}</strong>
+          <small>{book.book ? currentMarker?.bookTitle ?? book.book.artist ?? 'Unknown author' : current?.artist ?? 'Unknown artist'}</small>
+        </span>
+      </button>
       <button type="button" aria-label={(book.book ? book.playing : music.playing) ? 'Pause' : 'Play'} onClick={book.book ? book.toggle : music.toggle}>
         {(book.book ? book.playing : music.playing) ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
       </button>
