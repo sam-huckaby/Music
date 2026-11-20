@@ -31,8 +31,10 @@ Visit `https://YOUR-HOST/pwa/` in Safari, use **Share → Add to Home Screen**, 
 
 Music uses a single `HTMLAudioElement` kept alive as you browse. Audiobooks have a second persistent player; starting either one stops the other. Where supported, Media Session exposes metadata, artwork, play/pause, seeking, and next/previous on the lock screen. The service worker caches the app shell and downloaded music and serves saved MP3s with byte-range responses for seeking. Downloads can be saved/removed by song or album; Settings shows failures and lets you retry or clear them. Use **Library → Downloaded music only** to browse without a connection.
 
-Artist names link to the artist page independently of the surrounding album or
-play controls. Saved tracks retain their artist IDs for offline artist browsing;
+Artist names on album cards, album details, and Now Playing link to the artist
+page. In song lists, the entire tile (including artist and duration) starts the
+song, while the right-side options menu stays independent. The mini-player opens
+Now Playing when its track information is tapped. Saved tracks retain their artist IDs for offline artist browsing;
 when the server supplies only a name, the PWA resolves an exact artist match
 before opening a page.
 

@@ -16,6 +16,10 @@ dist-ssr
 android/.gradle/
 android/build/
 android/app/build/
+*.keystore
+*.jks
+*.p12
+*.pfx
 
 # Editor directories and files
 .vscode/*

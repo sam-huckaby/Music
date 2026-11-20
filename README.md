@@ -30,6 +30,12 @@ the original signing environment rather than uninstalling the app.
 The earlier `./android/install-echo-show.sh` command remains available and runs
 the same installer.
 
+## Signed Android release for a private F-Droid repository
+
+Run `./android/build-release.sh` to build, sign, and verify a release APK using
+the local release keystore and macOS Keychain. See [Android release instructions](android/RELEASE.md)
+for artifact paths, signing-key backup, versioning, and repository handoff.
+
 ## Run locally
 
 ```sh
@@ -64,6 +70,8 @@ bun run build
 - In-memory playback queue, scrobbling, seeking, and skip controls
 - Persistent mini-player and full-screen Now Playing view
 - Full-viewport Now Playing visualization with persisted album-cover and muted video modes
+- Web and PWA visualization: top-left time with a Show time toggle, plus persisted
+  Fill (default) and Fit settings for album artwork in the gear menu
 - Optional top-left time in the Android visualization (enabled by default,
   toggled from the visualization gear); follows the device's 12/24-hour format
 - On Android, the screen stays awake during music or audiobook playback and while

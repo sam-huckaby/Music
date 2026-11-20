@@ -111,6 +111,7 @@ public final class MainActivity extends android.app.Activity
   private View miniProgress, topSearch;
   private FrameLayout visualizationOverlay;
   private TextClock visualizationClock;
+  private ImageView visualizationCover;
   private MediaPlayer visualizationPlayer;
   private Surface visualizationSurface;
   private int visualizationSystemUiVisibility;
@@ -4307,6 +4308,10 @@ public final class MainActivity extends android.app.Activity
     return getPreferences(MODE_PRIVATE).getBoolean("visualization_show_time", true);
   }
 
+  private boolean visualizationFitsCover() {
+    return "fit".equals(getPreferences(MODE_PRIVATE).getString("visualization_cover_layout", "fill"));
+  }
+
   private void openVisualization(Models.Song song) {
     if (visualizationOverlay != null || drawer == null) return;
     visualizationSystemUiVisibility = getWindow().getDecorView().getSystemUiVisibility();
@@ -4332,6 +4337,7 @@ public final class MainActivity extends android.app.Activity
     releaseVisualizationVideo();
     visualizationOverlay.removeAllViews();
     visualizationClock = null;
+    visualizationCover = null;
     if ("night-woods".equals(visualizationMode())) {
       TextureView video = new TextureView(this);
       video.setSurfaceTextureListener(
@@ -4373,14 +4379,19 @@ public final class MainActivity extends android.app.Activity
     releaseVisualizationVideo();
     Ui.ArtworkView cover = new Ui.ArtworkView(this, false);
     cover.setContentDescription((song.album.isEmpty() ? song.title : song.album) + " visualization");
-    cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+    cover.setScaleType(visualizationFitsCover() ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+    cover.setBackgroundColor(Color.BLACK);
+    // ArtworkView normally has elevation, which would draw it above the clock.
+    cover.setElevation(0);
     cover.setOnClickListener(v -> closeVisualization());
     images.load(
         cover,
         api.artwork(server(), song.coverArt, store.reducedArtwork() ? 700 : 1400),
         store.reducedArtwork() ? 700 : 1400);
-    if (visualizationOverlay != null)
+    if (visualizationOverlay != null) {
       visualizationOverlay.addView(cover, 0, new FrameLayout.LayoutParams(-1, -1));
+      visualizationCover = cover;
+    }
   }
 
   private void startVisualizationVideo(SurfaceTexture texture, Models.Song song) {
@@ -4427,15 +4438,16 @@ public final class MainActivity extends android.app.Activity
     TextClock clock = new TextClock(this);
     clock.setFormat12Hour("h:mm");
     clock.setFormat24Hour("HH:mm");
-    clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, Ui.px(38));
+    clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, Ui.px(64));
     clock.setTextColor(Color.WHITE);
     clock.setTypeface(Ui.sans(this, 600));
     clock.setGravity(Gravity.CENTER);
     clock.setIncludeFontPadding(false);
     clock.setBackground(Ui.background(Color.argb(150, 0, 0, 0), 12, this));
     clock.setOnClickListener(v -> {});
+    clock.setElevation(Ui.dp(this, 16));
     FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-        Ui.dp(this, 192), Ui.dp(this, 60), Gravity.TOP | Gravity.START);
+        Ui.dp(this, 320), Ui.dp(this, 104), Gravity.TOP | Gravity.START);
     params.setMargins(Ui.dp(this, 16), Ui.dp(this, 16), 0, 0);
     visualizationOverlay.addView(clock, params);
     visualizationClock = clock;
@@ -4459,6 +4471,31 @@ public final class MainActivity extends android.app.Activity
       modes.addView(mode, new RadioGroup.LayoutParams(-1, Ui.dp(this, 36)));
     }
     options.addView(modes);
+    if (checked == 0) {
+      TextView coverLabel = Ui.weighted(this, "Album artwork", 14, Ui.MUTED, 600);
+      options.addView(coverLabel, new LinearLayout.LayoutParams(-1, Ui.dp(this, 32)));
+      RadioGroup coverLayouts = new RadioGroup(this);
+      String[] layouts = {"Fill screen", "Fit entire cover"};
+      for (int i = 0; i < layouts.length; i++) {
+        RadioButton layout = new RadioButton(this);
+        layout.setId(View.generateViewId());
+        layout.setText(layouts[i]);
+        layout.setTextColor(Ui.INK);
+        layout.setButtonTintList(ColorStateList.valueOf(Ui.GOLD));
+        layout.setTextSize(TypedValue.COMPLEX_UNIT_PX, Ui.px(14));
+        layout.setChecked((i == 1) == visualizationFitsCover());
+        coverLayouts.addView(layout, new RadioGroup.LayoutParams(-1, Ui.dp(this, 36)));
+      }
+      options.addView(coverLayouts);
+      coverLayouts.setOnCheckedChangeListener((group, id) -> {
+        boolean fit = group.indexOfChild(group.findViewById(id)) == 1;
+        getPreferences(MODE_PRIVATE).edit()
+            .putString("visualization_cover_layout", fit ? "fit" : "fill")
+            .apply();
+        if (visualizationCover != null)
+          visualizationCover.setScaleType(fit ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+      });
+    }
     CheckBox showTime = new CheckBox(this);
     showTime.setText("Show time");
     showTime.setTextColor(Ui.INK);
@@ -4502,6 +4539,7 @@ public final class MainActivity extends android.app.Activity
     drawer.removeView(visualizationOverlay);
     visualizationOverlay = null;
     visualizationClock = null;
+    visualizationCover = null;
     updateKeepScreenOn();
     getWindow().getDecorView().setSystemUiVisibility(visualizationSystemUiVisibility);
   }

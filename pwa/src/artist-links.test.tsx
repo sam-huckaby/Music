@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AlbumCard } from '../../src/components/Media'
+import { AlbumCard, SongList } from '../../src/components/Media'
 import { ServerProvider } from '../../src/context/ServerContext'
 import { PreferencesProvider } from '../../src/context/PreferencesContext'
 import { subsonic } from '../../src/lib/subsonic'
@@ -52,13 +52,29 @@ afterEach(() => {
 })
 
 describe('PWA artist navigation', () => {
-  it('opens the band from a song without playing it', () => {
+  it('plays a song when its artist is tapped and keeps its menu separate', () => {
     fixture.offline = true
     fixture.connected = false
     fixture.albums.mockReturnValue([{ id: 'album', name: 'Album', artist: 'The band', artistId: 'band-id' }])
     mount(<PwaSongList songs={[song]} album={null} />)
-    fireEvent.click(screen.getByRole('link', { name: 'The band' }))
-    expect(screen.getByText('Band page band-id')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'The band' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('The band'))
+    expect(fixture.playQueue).toHaveBeenCalledWith([song], 0)
+    fixture.playQueue.mockClear()
+    fireEvent.click(screen.getByLabelText('Options for The song'))
+    expect(fixture.playQueue).not.toHaveBeenCalled()
+  })
+
+  it('uses the whole shared search-song tile for playback, with a separate options menu', () => {
+    mount(<SongList songs={[song]} />)
+    expect(screen.queryByRole('link', { name: 'The band' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('The band'))
+    expect(fixture.playQueue).toHaveBeenCalledWith([song], 0)
+    fixture.playQueue.mockClear()
+    fireEvent.click(screen.getByText('0:00'))
+    expect(fixture.playQueue).toHaveBeenCalledWith([song], 0)
+    fixture.playQueue.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'More options for The song' }))
     expect(fixture.playQueue).not.toHaveBeenCalled()
   })
 
