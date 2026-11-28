@@ -152,6 +152,11 @@ public final class PlaybackService extends Service implements MusicPlayer.Listen
     player.playList(songs, index);
   }
 
+  void playGenre(List<Models.Song> songs) {
+    ensureForeground();
+    player.playGenre(songs);
+  }
+
   void append(Models.Song song) {
     if (queue.current() == null) ensureForeground();
     player.append(song);

@@ -845,7 +845,7 @@ final class Ui {
     }
 
     public int getItemCount() {
-      return queue.current() == null ? 0 : queue.upcoming();
+      return queue.current() == null ? 0 : Math.min(queue.upcoming(), QueueManager.MAX_UPCOMING);
     }
   }
 

@@ -36,7 +36,8 @@ final class QueueManager {
   }
 
   List<Models.Song> songs() {
-    return entries.stream().map(entry -> entry.song).toList();
+    return entries.subList(0, Math.min(entries.size(), index + MAX_UPCOMING + 1))
+        .stream().map(entry -> entry.song).toList();
   }
 
   int index() {
@@ -68,10 +69,20 @@ final class QueueManager {
   }
 
   boolean replace(List<Models.Song> source, int selected) {
+    return replace(source, selected, false);
+  }
+
+  boolean replaceGenre(List<Models.Song> source) {
+    if (source.isEmpty()) return false;
+    shuffleEnabled = false;
+    return replace(source, 0, true);
+  }
+
+  private boolean replace(List<Models.Song> source, int selected, boolean fullGenre) {
     if (source.isEmpty()) return false;
     selected = Math.max(0, Math.min(selected, source.size() - 1));
     int start = Math.max(0, selected - MAX_HISTORY);
-    int end = Math.min(source.size(), selected + MAX_UPCOMING + 1);
+    int end = fullGenre ? source.size() : Math.min(source.size(), selected + MAX_UPCOMING + 1);
     entries.clear();
     canonical.clear();
     for (Models.Song song : source.subList(start, end)) {

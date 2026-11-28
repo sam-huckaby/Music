@@ -52,6 +52,7 @@ interface QueuePlayerContextValue {
   playing: boolean
   repeatEnabled: boolean
   shuffleEnabled: boolean
+  pendingCount: number
   toggleRepeat: () => void
   toggleShuffle: () => void
   dispatch: Dispatch<QueueAction>
@@ -71,7 +72,8 @@ export function PlayerProvider({ children, sourceUrl = streamUrl, mediaSessionCo
   const scrobbledRef = useRef(false)
   const mp3FallbackRef = useRef(false)
   const pendingStartRef = useRef<{ songId: string; url: string } | null>(null)
-  const [{ songs: queue, index: queueIndex, occurrenceIds: queueOccurrenceIds, shuffleEnabled }, dispatchQueue] = useReducer(queueReducer, emptyQueue)
+  const [{ songs: queue, index: queueIndex, occurrenceIds: queueOccurrenceIds, shuffleEnabled, pendingSongs }, dispatchQueue] = useReducer(queueReducer, emptyQueue)
+  const pendingCount = pendingSongs?.length ?? 0
   const [playing, setPlaying] = useState(false)
   const [loading, setLoading] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -344,13 +346,14 @@ export function PlayerProvider({ children, sourceUrl = streamUrl, mediaSessionCo
   const toggleRepeat = () => setRepeatEnabled((enabled) => !enabled)
   const toggleShuffle = useCallback(() => dispatchQueue({
     type: 'toggle-shuffle',
-    shuffleOrder: createShuffleOrder(queue.length - queueIndex - 1),
-  }), [queue.length, queueIndex])
+    shuffleOrder: createShuffleOrder(queue.length - queueIndex - 1 + pendingCount),
+  }), [queue.length, queueIndex, pendingCount])
 
   const queuePlayerValue = useMemo(() => ({
     current,
     queue,
     queueOccurrenceIds,
+    pendingCount,
     queueIndex,
     playing,
     repeatEnabled,
@@ -364,7 +367,7 @@ export function PlayerProvider({ children, sourceUrl = streamUrl, mediaSessionCo
       if (action.type === 'select' && queue[action.index]) primeSong(queue[action.index])
       dispatchQueue(action)
     },
-  }), [current, queue, queueOccurrenceIds, queueIndex, playing, repeatEnabled, shuffleEnabled, toggleShuffle, onMusicStart, primeSong])
+  }), [current, queue, queueOccurrenceIds, queueIndex, playing, repeatEnabled, shuffleEnabled, pendingCount, toggleShuffle, onMusicStart, primeSong])
 
   return (
     <QueuePlayerContext.Provider value={queuePlayerValue}>
@@ -415,6 +418,7 @@ export function useQueuePlayer() {
   return {
     ...state,
     queueFull,
+    playGenre: (songs: Song[]) => dispatch({ type: 'replace', songs, index: 0, fullGenre: true }),
     playQueue: (songs: Song[], index = 0) => {
       const selectedIndex = Math.min(Math.max(index, 0), songs.length - 1)
       dispatch({

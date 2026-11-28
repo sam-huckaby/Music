@@ -10,8 +10,9 @@ import { Artwork } from './Artwork'
 import { PlaylistPicker } from './PlaylistPicker'
 
 export function QueuePanel({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { queue, queueOccurrenceIds, queueIndex, repeatEnabled, shuffleEnabled, toggleRepeat, toggleShuffle, playQueueIndex, removeFromQueue, moveInQueue } = useQueuePlayer()
+  const { queue, queueOccurrenceIds, queueIndex, pendingCount, repeatEnabled, shuffleEnabled, toggleRepeat, toggleShuffle, playQueueIndex, removeFromQueue, moveInQueue } = useQueuePlayer()
   const upcoming = queue.slice(queueIndex + 1)
+  const totalUpcoming = upcoming.length + pendingCount
   const listRef = useRef<HTMLOListElement>(null)
   const virtualized = upcoming.length > 60
   const virtualizer = useVirtualizer({
@@ -27,7 +28,7 @@ export function QueuePanel({ open, onClose }: { open: boolean; onClose: () => vo
   return (
     <aside className={`queue-panel ${open ? 'is-open' : ''}`} aria-label="Play queue">
       <div className="queue-heading">
-        <div><p className="eyebrow">Up next</p><span>{upcoming.length} {upcoming.length === 1 ? 'track' : 'tracks'}</span></div>
+        <div><p className="eyebrow">Up next</p><span>{totalUpcoming} {totalUpcoming === 1 ? 'track' : 'tracks'}{pendingCount > 0 ? ` · next ${upcoming.length} shown` : ''}</span></div>
         <div className="queue-modes">
           <button className="mode-button icon-button" type="button" onClick={toggleRepeat} aria-label={repeatEnabled ? 'Disable repeat' : 'Enable repeat'} aria-pressed={repeatEnabled}><Repeat /></button>
           <button className="mode-button icon-button" type="button" onClick={toggleShuffle} aria-label={shuffleEnabled ? 'Disable shuffle' : 'Enable shuffle'} aria-pressed={shuffleEnabled}><Shuffle /></button>

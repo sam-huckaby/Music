@@ -3,6 +3,8 @@ import { ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronLeft, Home, Library a
 import { useState } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Artwork } from '../../src/components/Artwork'
+import { PlayGenreButton } from '../../src/components/PlayGenreButton'
+import { genreTracks } from '../../src/lib/genrePlayback'
 import { ArtistLink } from '../../src/components/ArtistLink'
 import { ServerForm } from '../../src/components/ServerForm'
 import { formatTime } from '../../src/components/Media'
@@ -174,7 +176,7 @@ export function OfflineGenre() {
   const { genreName = '' } = useParams()
   const server = useServers().activeServer!
   const albums = useOffline().albums(server).filter((album) => album.genre === genreName)
-  return <div className="page"><h1>{genreName}</h1><div className="media-grid">{albums.map((album) => <Link className="media-card" to={`/albums/${album.id}`} key={album.id}><Artwork coverArt={album.coverArt ?? album.id} alt="" /><strong>{album.name}</strong></Link>)}</div></div>
+  return <div className="page"><h1>{genreName}</h1><PlayGenreButton identity={`${server.id}:${genreName}:offline`} load={async () => genreTracks(albums)} /><div className="media-grid">{albums.map((album) => <Link className="media-card" to={`/albums/${album.id}`} key={album.id}><Artwork coverArt={album.coverArt ?? album.id} alt="" /><strong>{album.name}</strong></Link>)}</div></div>
 }
 
 export function MusicSearch() {
@@ -261,13 +263,13 @@ export function NowPlaying() {
 }
 
 function QueueSheet({ onClose }: { onClose: () => void }) {
-  const { queue, queueIndex, queueOccurrenceIds, playQueueIndex, removeFromQueue, moveInQueue, clearUpcoming } = useQueuePlayer()
+  const { queue, queueIndex, queueOccurrenceIds, pendingCount, playQueueIndex, removeFromQueue, moveInQueue, clearUpcoming } = useQueuePlayer()
   const { readOnly } = usePlaylistMode()
   const [playlistSong, setPlaylistSong] = useState<Song | null>(null)
   return <div className="pwa-sheet-backdrop" role="presentation" onClick={onClose}>
     <section className="pwa-queue-sheet" role="dialog" aria-modal="true" aria-label="Queue" onClick={(event) => event.stopPropagation()}>
       <header><h2>Queue</h2><button type="button" onClick={clearUpcoming} disabled={queueIndex >= queue.length - 1}>Clear queue</button><button type="button" aria-label="Close queue" onClick={onClose}><X /></button></header>
-      <p className="eyebrow">Now playing</p><p>{queue[queueIndex]?.title}</p><p className="eyebrow">Up next · {queue.length - queueIndex - 1}</p>
+      <p className="eyebrow">Now playing</p><p>{queue[queueIndex]?.title}</p><p className="eyebrow">Up next · {queue.length - queueIndex - 1 + pendingCount}{pendingCount > 0 ? ' · next 200 shown' : ''}</p>
       <ol>{queue.slice(queueIndex + 1).map((song, offset) => {
         const at = queueIndex + offset + 1
         return <li key={queueOccurrenceIds[at]}><button type="button" onClick={() => playQueueIndex(at)}>{song.title}</button>

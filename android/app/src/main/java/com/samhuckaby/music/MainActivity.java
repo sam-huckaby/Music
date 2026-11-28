@@ -1347,6 +1347,10 @@ public final class MainActivity extends android.app.Activity
     hero.addView(copy, new LinearLayout.LayoutParams(0, -1, 1));
     page.addView(hero, new LinearLayout.LayoutParams(-1, Ui.dp(this, 104)));
 
+    Button playGenre = Ui.button(this, "Play genre", true);
+    page.addView(playGenre, new LinearLayout.LayoutParams(Ui.dp(this, 200), Ui.dp(this, 48)));
+    playGenre.setOnClickListener(v -> startGenre(name, playGenre));
+
     page.addView(Ui.heading(this, "Albums", 28), sectionTitleParams());
     ProgressBar albumLoading = progress(page, "Opening genre albums...");
     RecyclerView albumGrid = grid();
@@ -1430,6 +1434,63 @@ public final class MainActivity extends android.app.Activity
             selected * LIBRARY_PAGE_SIZE,
             ok(g, renderSongs),
             fail(g, page)));
+  }
+
+  private void startGenre(String name, Button button) {
+    int g = guard();
+    Models.Server selectedServer = server();
+    button.setEnabled(false);
+    button.setText("Loading genre…");
+    java.util.function.Consumer<List<Models.Album>> finish = albums -> {
+      button.setEnabled(true);
+      button.setText("Play genre");
+      List<Models.Song> tracks = GenrePlayback.tracks(albums);
+      if (tracks.isEmpty()) {
+        Toast.makeText(this, "There are no playable songs in this genre.", Toast.LENGTH_LONG).show();
+        return;
+      }
+      audiobookPlayer.stop();
+      player.playGenre(tracks);
+    };
+    if (offlineMode) {
+      ArrayList<Models.Album> albums = new ArrayList<>();
+      for (Models.Album album : offline.albumsByGenre(selectedServer, name)) {
+        Models.Album saved = offline.album(selectedServer, album.id);
+        if (saved != null) albums.add(saved);
+      }
+      finish.accept(albums);
+      return;
+    }
+    Subsonic.Failure failure = message -> runOnUiThread(() -> {
+      if (g != generation) return;
+      button.setEnabled(true);
+      button.setText("Play genre");
+      Toast.makeText(this, message + " Tap Play genre to retry.", Toast.LENGTH_LONG).show();
+    });
+    // Keep requests bounded and tied to this screen's cancellation generation.
+    class Loader {
+      final LinkedHashMap<String, Models.Album> albums = new LinkedHashMap<>();
+      final ArrayList<Models.Album> details = new ArrayList<>();
+
+      void page(int offset) {
+        track(api.albumsByGenre(selectedServer, name, 200, offset,
+            MainActivity.this.<List<Models.Album>>ok(g, values -> {
+              for (Models.Album album : values) albums.putIfAbsent(album.id, album);
+              if (values.size() == 200) page(offset + 200);
+              else detail(new ArrayList<>(albums.values()), 0);
+            }), failure));
+      }
+
+      void detail(List<Models.Album> source, int index) {
+        if (index == source.size()) { finish.accept(details); return; }
+        track(api.album(selectedServer, source.get(index).id,
+            MainActivity.this.<Models.Album>ok(g, album -> {
+              details.add(album);
+              detail(source, index + 1);
+            }), failure));
+      }
+    }
+    new Loader().page(0);
   }
 
   private void showArtists(int pageNumber) {

@@ -65,6 +65,10 @@ bun run build
 - Recently played, genre, and newest album rows
 - Artist and paginated album libraries
 - Alphabetical genre library with paginated album and song views
+- Play an entire genre on web, PWA, or Android, starting with shuffle off and
+  albums in alphabetical order (disc and track order within each album); optional
+  shuffle covers all remaining songs, including genres larger than the visible queue
+- Play downloaded genres using saved tracks on PWA and Android
 - Search across artists, albums, and songs, including matches from genre names
 - Album, artist, and genre detail views
 - In-memory playback queue, scrobbling, seeking, and skip controls

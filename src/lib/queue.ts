@@ -7,13 +7,15 @@ export interface QueueState {
   canonicalOrder: string[]
   nextOccurrenceId: number
   shuffleEnabled: boolean
+  pendingSongs?: Song[]
+  pendingOccurrenceIds?: string[]
 }
 
 export const MAX_QUEUE_HISTORY = 20
 export const MAX_UPCOMING_TRACKS = 200
 
 export type QueueAction =
-  | { type: 'replace'; songs: Song[]; index: number; shuffleOrder?: number[] }
+  | { type: 'replace'; songs: Song[]; index: number; shuffleOrder?: number[]; fullGenre?: boolean }
   | { type: 'append'; song: Song }
   | { type: 'select'; index: number }
   | { type: 'next'; repeat?: boolean }
@@ -34,12 +36,31 @@ export const emptyQueue: QueueState = {
 }
 
 export function queueReducer(state: QueueState, action: QueueAction): QueueState {
+  const expanded = state.pendingSongs?.length ? {
+    ...state,
+    songs: [...state.songs, ...state.pendingSongs],
+    occurrenceIds: [...state.occurrenceIds, ...(state.pendingOccurrenceIds ?? [])],
+  } : state
+  const result = reduceQueue(expanded, action)
+  if (result === expanded) return state
+  const end = result.index + MAX_UPCOMING_TRACKS + 1
+  if (!state.pendingSongs?.length && result.songs.length <= end) return result
+  return {
+    ...result,
+    songs: result.songs.slice(0, end),
+    occurrenceIds: result.occurrenceIds.slice(0, end),
+    pendingSongs: result.songs.slice(end),
+    pendingOccurrenceIds: result.occurrenceIds.slice(end),
+  }
+}
+
+function reduceQueue(state: QueueState, action: QueueAction): QueueState {
   switch (action.type) {
     case 'replace': {
       if (!action.songs.length) return state
       const selectedIndex = Math.min(Math.max(action.index, 0), action.songs.length - 1)
       const start = Math.max(0, selectedIndex - MAX_QUEUE_HISTORY)
-      const songs = action.songs.slice(start, selectedIndex + MAX_UPCOMING_TRACKS + 1)
+      const songs = action.songs.slice(start, action.fullGenre ? undefined : selectedIndex + MAX_UPCOMING_TRACKS + 1)
       const index = selectedIndex - start
       const occurrenceIds = songs.map((_, offset) => `queue-${state.nextOccurrenceId + offset}`)
       const nextState = {
@@ -49,8 +70,9 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
         occurrenceIds,
         canonicalOrder: occurrenceIds,
         nextOccurrenceId: state.nextOccurrenceId + songs.length,
+        shuffleEnabled: action.fullGenre ? false : state.shuffleEnabled,
       }
-      return state.shuffleEnabled ? shuffleUpcoming(nextState, action.shuffleOrder) : nextState
+      return nextState.shuffleEnabled ? shuffleUpcoming(nextState, action.shuffleOrder) : nextState
     }
     case 'append': {
       const upcoming = state.songs.length - state.index - 1

@@ -87,6 +87,10 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     if (queue.replace(songs, index)) load();
   }
 
+  void playGenre(java.util.List<Models.Song> songs) {
+    if (queue.replaceGenre(songs)) load();
+  }
+
   void append(Models.Song song) {
     boolean empty = queue.current() == null;
     if (queue.append(song) && empty) load();

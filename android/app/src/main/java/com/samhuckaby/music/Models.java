@@ -162,7 +162,7 @@ final class Models {
 
   static class Song {
     final String id, title, album, albumId, artist, artistId, coverArt, suffix, contentType, genre;
-    final int duration, year, track, bitRate;
+    final int duration, year, track, discNumber, bitRate;
     final List<Role> roles;
 
     Song(String id, String title) {
@@ -179,6 +179,7 @@ final class Models {
       duration = 0;
       year = 0;
       track = 0;
+      discNumber = 1;
       bitRate = 0;
       roles = List.of();
     }
@@ -197,6 +198,7 @@ final class Models {
       duration = o.optInt("duration");
       year = o.optInt("year");
       track = o.optInt("track");
+      discNumber = o.optInt("discNumber", 1);
       bitRate = o.optInt("bitRate");
       ArrayList<Role> r = new ArrayList<>();
       addRefs(r, o.opt("artists"), "Track artist");
@@ -229,6 +231,7 @@ final class Models {
         o.put("duration", duration);
         o.put("year", year);
         o.put("track", track);
+        o.put("discNumber", discNumber);
         o.put("bitRate", bitRate);
       } catch (JSONException ignored) {
       }

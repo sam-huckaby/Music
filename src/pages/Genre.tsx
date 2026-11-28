@@ -5,6 +5,8 @@ import { AlbumCard, SongList } from '../components/Media'
 import { useServers } from '../context/ServerContext'
 import { subsonic } from '../lib/subsonic'
 import { ErrorPanel } from './Home'
+import { PlayGenreButton } from '../components/PlayGenreButton'
+import { loadGenreTracks } from '../lib/genrePlayback'
 
 const PAGE_SIZE = 40
 
@@ -31,6 +33,7 @@ export function GenrePage() {
     <div className="page detail-page">
       <button className="back-button" type="button" onClick={() => navigate(-1)}><ChevronLeft /> Back</button>
       <header className="artist-hero"><div><p className="eyebrow">Genre</p><h1>{genreName}</h1><p>{visibleAlbums.length} albums · {visibleSongs.length} songs loaded</p></div></header>
+      <PlayGenreButton identity={`${activeServer!.id}:${genreName}`} load={(signal) => loadGenreTracks(activeServer!, genreName, signal)} />
 
       <section className="artist-section">
         <h2>Albums</h2>
