@@ -61,11 +61,15 @@ interface QueuePlayerContextValue {
 const PlayerContext = createContext<PlayerContextValue | null>(null)
 const QueuePlayerContext = createContext<QueuePlayerContextValue | null>(null)
 
-export function PlayerProvider({ children, sourceUrl = streamUrl, mediaSessionControls = false, onMusicStart }: {
+export function PlayerProvider({ children, sourceUrl = streamUrl, mediaSessionControls = false, onMusicStart, audioBuffer }: {
   children: ReactNode
   sourceUrl?: (server: ServerProfile, song: Song, format?: 'mp3') => string
   mediaSessionControls?: boolean
   onMusicStart?: () => void
+  audioBuffer?: {
+    update: (server: ServerProfile, songs: Song[]) => void
+    clear: () => void
+  }
 }) {
   const { activeServer } = useServers()
   const audioRef = useRef<HTMLAudioElement | null>(null)
@@ -244,6 +248,19 @@ export function PlayerProvider({ children, sourceUrl = streamUrl, mediaSessionCo
       })
     }
   }, [activeServer, current, currentOccurrenceId, sourceUrl])
+
+  // Source changes are intentionally not triggered when a background fetch
+  // completes: replacing a live streaming source would interrupt playback.
+  useEffect(() => {
+    if (!activeServer || !current) { audioBuffer?.clear(); return }
+    audioBuffer?.update(activeServer, [
+      current,
+      queue[queueIndex + 1],
+      queue[queueIndex - 1],
+    ].filter((song): song is Song => Boolean(song)))
+  }, [audioBuffer, activeServer, current, queue, queueIndex])
+
+  useEffect(() => () => audioBuffer?.clear(), [audioBuffer])
 
   useEffect(() => {
     if (!mediaSessionControls || !current || !('mediaSession' in navigator)) return

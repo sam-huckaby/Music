@@ -31,6 +31,21 @@ Visit `https://YOUR-HOST/pwa/` in Safari, use **Share → Add to Home Screen**, 
 
 Music uses a single `HTMLAudioElement` kept alive as you browse. Audiobooks have a second persistent player; starting either one stops the other. Where supported, Media Session exposes metadata, artwork, play/pause, seeking, and next/previous on the lock screen. The service worker caches the app shell and downloaded music and serves saved MP3s with byte-range responses for seeking. Downloads can be saved/removed by song or album; Settings shows failures and lets you retry or clear them. Use **Library → Downloaded music only** to browse without a connection.
 
+Music also keeps a temporary audio buffer for the current song, the next queued
+song, and one previous song. Unbuffered selections stream immediately while full
+MP3 copies load in the background; fully buffered selections play from local Blob
+URLs. Going Back preloads the earlier neighbor, and rapid skips still stream
+without waiting. Queue changes cancel obsolete fetches and revoke obsolete Blob
+URLs; clearing playback, switching servers, or closing the player releases the
+buffer. This does not add permanent downloads or retain the full queue's audio.
+
+The first streaming song is not switched to its completed background copy
+mid-playback, avoiding a disruptive reload. Signal loss can therefore still affect
+that live stream until the browser has buffered enough; subsequent fully buffered
+songs do not need the network. Fetches retry briefly and retry again on the
+browser's online event. Temporary buffering is not a substitute for downloading
+music for long outages, and iOS may suspend background preloading.
+
 Artist names on album cards, album details, and Now Playing link to the artist
 page. In song lists, the entire tile (including artist and duration) starts the
 song, while the right-side options menu stays independent. The mini-player opens

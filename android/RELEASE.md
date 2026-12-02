@@ -1,5 +1,25 @@
 # Music Android releases
 
+## One-command publication
+
+After the [one-time Ubuntu publisher setup](publishing/README.md), run from `Music/`:
+
+```sh
+./android/publish-release.sh --version 1.1
+```
+
+This selects the next published version code, builds/signs with the existing key, enforces the
+expected signer, uploads through one SSH login and asks Ubuntu to regenerate/sign/publish the repo.
+It verifies the HTTPS index and signed entry before reporting success. Preview without publishing:
+
+```sh
+./android/publish-release.sh --version 1.1 --dry-run
+```
+
+See [publishing/README.md](publishing/README.md) for setup, password authentication, checks, exact-APK
+retry and recovery. The publisher is now shared with other Huckaby Apps applications; install/migrate
+it using `bash ~/development/app-store/publisher/deploy.sh` before using the updated clients.
+
 ## Build a signed APK on this Mac
 
 From `Music/`:
@@ -12,6 +32,17 @@ The script finds Homebrew JDK 17 and the standard macOS Android SDK, runs releas
 unit tests, builds the minified release (including Android's release lint checks),
 then signs and verifies it using the SDK build tools. It does not install or
 upload anything. `JAVA_HOME` and `ANDROID_HOME` can override the tool locations.
+
+For a build-only version override (no upload):
+
+```sh
+./android/build-release.sh --version-code 3 --version-name 1.1
+```
+
+Builds now reject a different signing certificate, debuggable APK or incompatible Portal minimum SDK.
+The central `~/development/app-store/publisher/apps.json` records the expected APK/repository public identities and
+server paths. Version properties do not rewrite tracked Gradle defaults. Existing no-argument builds
+still use the defaults below and should not be republished as different APKs with the same code.
 
 The current output is:
 

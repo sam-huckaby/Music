@@ -16,6 +16,8 @@ dist-ssr
 android/.gradle/
 android/build/
 android/app/build/
+android/publishing/__pycache__/
+android/publishing/tests/__pycache__/
 *.keystore
 *.jks
 *.p12

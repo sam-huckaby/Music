@@ -1,5 +1,14 @@
 plugins { id 'com.android.application' }
 
+def musicVersionCode = providers.gradleProperty('musicVersionCode').orElse('2').get()
+def musicVersionName = providers.gradleProperty('musicVersionName').orElse('1.0').get()
+if (!(musicVersionCode ==~ /[1-9][0-9]*/) || musicVersionCode.toLong() > 2100000000L) {
+    throw new GradleException('musicVersionCode must be a positive integer <= 2100000000')
+}
+if (!(musicVersionName ==~ /[0-9][0-9A-Za-z.+_-]{0,63}/)) {
+    throw new GradleException('musicVersionName must be a simple release version, e.g. 1.1')
+}
+
 android {
     namespace 'com.samhuckaby.music'
     compileSdk 35
@@ -8,8 +17,8 @@ android {
         applicationId 'com.samhuckaby.music'
         minSdk 28
         targetSdk 35
-        versionCode 2
-        versionName '1.0'
+        versionCode musicVersionCode.toInteger()
+        versionName musicVersionName
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     compileOptions {
