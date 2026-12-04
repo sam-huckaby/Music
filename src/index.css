@@ -229,6 +229,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .chapter-list li { border-bottom: 1px solid var(--line); }
 .chapter-list li.is-playing { color: var(--gold); background: rgba(230, 184, 92, .06); }
 .chapter-list button { display: flex; align-items: center; width: 100%; min-height: 62px; padding: 0 12px; border: 0; color: inherit; background: none; text-align: left; cursor: pointer; }
+.chapter-list li > button { border-left: 5px solid transparent; }
+.chapter-list li.is-playing > button[aria-current="true"] { border-left-color: var(--gold); }
 .chapter-list button:hover { background: rgba(255, 255, 255, .025); }
 .chapter-list .song-copy { flex: 1; }
 

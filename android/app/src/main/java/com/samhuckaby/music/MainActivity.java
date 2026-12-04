@@ -103,6 +103,9 @@ public final class MainActivity extends android.app.Activity
   private ProgressBar miniLoading, nowLoading;
   private SeekBar nowSeek;
   private SeekBar audiobookSeek;
+  private final List<View> audiobookChapterIndicators = new ArrayList<>();
+  private ChapterPosition audiobookChapterPosition;
+  private boolean audiobookSeeking;
   private TextView audiobookTime, audiobookRemaining, audiobookChapter, audiobookError;
   private ImageButton audiobookPlay;
   private Button audiobookPrevious, audiobookBackTen, audiobookForward, audiobookNext;
@@ -512,6 +515,9 @@ public final class MainActivity extends android.app.Activity
       displayedAudiobook = null;
       displayedAudiobookProgress = null;
       audiobookSeek = null;
+      audiobookChapterIndicators.clear();
+      audiobookChapterPosition = null;
+      audiobookSeeking = false;
       audiobookTime = null;
       audiobookRemaining = null;
       audiobookChapter = null;
@@ -2905,6 +2911,9 @@ public final class MainActivity extends android.app.Activity
   private void showAudiobook(String id) {
     displayedAudiobook = null;
     displayedAudiobookProgress = null;
+    audiobookChapterIndicators.clear();
+    audiobookChapterPosition = null;
+    audiobookSeeking = false;
     if (audiobookPlayer.book() != null && !audiobookPlayer.hasBook(server(), id))
       audiobookPlayer.stop();
     setScreen("audiobook");
@@ -3009,18 +3018,24 @@ public final class MainActivity extends android.app.Activity
     audiobookSeek.setProgressTintList(ColorStateList.valueOf(Ui.GOLD));
     audiobookSeek.setThumbTintList(ColorStateList.valueOf(Ui.GOLD));
     audiobookSeek.setContentDescription("Chapter position");
-    boolean[] seeking = {false};
+    ChapterPosition[] seekWindow = {null};
     audiobookSeek.setOnSeekBarChangeListener(
         new SeekBar.OnSeekBarChangeListener() {
-          public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {}
+          public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
+            if (fromUser && !audiobookSeeking && audiobookPageIsActive() && audiobookChapterPosition != null)
+              audiobookPlayer.seekTo(audiobookChapterPosition.filePosition(value));
+          }
 
           public void onStartTrackingTouch(SeekBar bar) {
-            seeking[0] = true;
+            audiobookSeeking = true;
+            seekWindow[0] = audiobookChapterPosition;
           }
 
           public void onStopTrackingTouch(SeekBar bar) {
-            seeking[0] = false;
-            if (audiobookPageIsActive()) audiobookPlayer.seekTo(bar.getProgress());
+            audiobookSeeking = false;
+            if (audiobookPageIsActive() && seekWindow[0] != null)
+              audiobookPlayer.seekTo(seekWindow[0].filePosition(bar.getProgress()));
+            refreshAudiobookPlayer();
           }
         });
     playerCard.addView(audiobookSeek, new LinearLayout.LayoutParams(-1, Ui.dp(this, 30)));
@@ -3085,6 +3100,8 @@ public final class MainActivity extends android.app.Activity
 
     page.addView(Ui.heading(this, "Chapters", 28), sectionTitleParams());
     LinearLayout chapters = column();
+    audiobookChapterIndicators.clear();
+    audiobookSeeking = false;
     List<Models.Bookmark> markers = book.navigation();
     for (int i = 0; i < markers.size(); i++) {
       int index = i;
@@ -3102,8 +3119,13 @@ public final class MainActivity extends android.app.Activity
       }
       LinearLayout row = new LinearLayout(this);
       row.setGravity(Gravity.CENTER_VERTICAL);
-      row.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
+      row.setPadding(0, 0, Ui.dp(this, 12), 0);
       row.setBackground(Ui.ripple(this, Color.TRANSPARENT, 4, Ui.LINE));
+      View indicator = new View(this);
+      LinearLayout.LayoutParams indicatorParams = new LinearLayout.LayoutParams(Ui.dp(this, 5), -1);
+      indicatorParams.setMargins(0, 0, Ui.dp(this, 7), 0);
+      row.addView(indicator, indicatorParams);
+      audiobookChapterIndicators.add(indicator);
       TextView number = Ui.text(this, String.valueOf(i + 1), 12, Ui.QUIET);
       number.setGravity(Gravity.CENTER);
       row.addView(number, new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 52)));
@@ -3170,15 +3192,26 @@ public final class MainActivity extends android.app.Activity
         if (item.fileIndex == index && item.startMs <= position) marker = item;
       }
     }
-    audiobookSeek.setMax(Math.max(1, duration));
-    audiobookSeek.setProgress(Math.min(position, Math.max(1, duration)));
-    audiobookSeek.setEnabled(active);
+    audiobookChapterPosition = new ChapterPosition(marker, position, duration);
+    if (!audiobookSeeking) {
+      audiobookSeek.setMax(audiobookChapterPosition.durationMs);
+      audiobookSeek.setProgress(audiobookChapterPosition.positionMs);
+    }
+    audiobookSeek.setEnabled(active && audiobookChapterPosition.durationMs > 0);
+    List<Models.Bookmark> navigation = displayedAudiobook.navigation();
+    for (int i = 0; i < audiobookChapterIndicators.size(); i++) {
+      Models.Bookmark entry = navigation.get(i);
+      boolean current = marker != null && entry.id.equals(marker.id) && entry.trackId.equals(marker.trackId);
+      View indicator = audiobookChapterIndicators.get(i);
+      indicator.setBackgroundColor(current ? Ui.GOLD : Color.TRANSPARENT);
+      ((View) indicator.getParent()).setSelected(current);
+    }
     audiobookPrevious.setEnabled(active);
     audiobookBackTen.setEnabled(active);
     audiobookForward.setEnabled(active);
     audiobookNext.setEnabled(active);
-    audiobookTime.setText(Format.time(position / 1000d));
-    audiobookRemaining.setText("-" + Format.time(Math.max(0, duration - position) / 1000d));
+    audiobookTime.setText(Format.time(audiobookChapterPosition.positionMs / 1000d));
+    audiobookRemaining.setText(Format.time(audiobookChapterPosition.durationMs / 1000d));
     audiobookChapter.setText(marker == null ? "Ready to listen" :
         (marker.bookTitle.isEmpty() ? "" : marker.bookTitle + " · ") + marker.title);
     audiobookPlay.setImageResource(

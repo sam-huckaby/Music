@@ -26,3 +26,20 @@ export function navigationIndex(chapters: NavigationChapter[], trackId: string |
   const at = chapters.findLastIndex((chapter) => chapter.track.id === trackId && chapter.startMs <= positionMs)
   return at >= 0 ? at : Math.max(0, chapters.findIndex((chapter) => chapter.track.id === trackId))
 }
+
+// Playback and saved progress remain file-relative; only the UI uses this window.
+export function chapterPosition(
+  chapter: Pick<NavigationChapter, 'startMs' | 'endMs'> | undefined,
+  filePositionMs: number,
+  fileDurationMs: number,
+) {
+  const startMs = Math.max(0, chapter?.startMs ?? 0)
+  const declaredEnd = chapter && chapter.endMs > startMs ? chapter.endMs : fileDurationMs
+  const endMs = fileDurationMs > 0 ? Math.min(declaredEnd, fileDurationMs) : declaredEnd
+  const durationMs = Math.max(0, endMs - startMs)
+  return {
+    startMs,
+    durationMs,
+    positionMs: Math.min(durationMs, Math.max(0, filePositionMs - startMs)),
+  }
+}

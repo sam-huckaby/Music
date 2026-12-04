@@ -8,6 +8,32 @@ import org.junit.Test;
 
 public class AudiobookTest {
   @Test
+  public void sliderUsesChapterWindowAndTranslatesBothEndpoints() {
+    Models.Bookmark marker = new Models.Bookmark("middle", "file", "Middle", 120000, 300000, 0, "");
+    ChapterPosition progress = new ChapterPosition(marker, 150000, 600000);
+    assertEquals(30000, progress.positionMs);
+    assertEquals(180000, progress.durationMs);
+    assertEquals(120000, progress.filePosition(0));
+    assertEquals(210000, progress.filePosition(90000));
+    assertEquals(300000, progress.filePosition(180000));
+    assertEquals(300000, progress.filePosition(Integer.MAX_VALUE));
+    assertEquals(120000, progress.filePosition(-10));
+  }
+
+  @Test
+  public void chapterWindowHandlesFilesAndUnknownOrShortDurations() {
+    Models.Bookmark marker = new Models.Bookmark("middle", "file", "Middle", 120000, 300000, 0, "");
+    assertEquals(180000, new ChapterPosition(marker, 150000, 0).durationMs);
+    assertEquals(120000, new ChapterPosition(marker, 150000, 240000).durationMs);
+    assertEquals(0, new ChapterPosition(marker, 0, 600000).positionMs);
+    assertEquals(180000, new ChapterPosition(marker, 400000, 600000).positionMs);
+    Models.Bookmark file = new Models.Bookmark("file", "file", "File", 0, 0, 0, "");
+    assertEquals(60000, new ChapterPosition(file, 10000, 60000).durationMs);
+    assertEquals(10000, new ChapterPosition(file, 10000, 60000).positionMs);
+    assertEquals(0, new ChapterPosition(null, 0, 0).durationMs);
+  }
+
+  @Test
   public void navigationGroupsEmbeddedMarkersAndKeepsOtherFiles() throws Exception {
     Models.Album book = new Models.Album(new JSONObject("{\"id\":\"collection\",\"name\":\"Collection\"}"));
     book.songs = List.of(new Models.Song("file1", "Part One"), new Models.Song("file2", "Part Two"));

@@ -8,7 +8,7 @@ import { formatTime } from '../components/Media'
 import { usePlayer } from '../context/PlayerContext'
 import { useServers } from '../context/ServerContext'
 import { streamUrl, subsonic } from '../lib/subsonic'
-import { audiobookNavigation, navigationIndex } from '../lib/audiobookNavigation'
+import { audiobookNavigation, chapterPosition, navigationIndex } from '../lib/audiobookNavigation'
 import type { AlbumDetail, AudiobookProgress } from '../types'
 import { ErrorPanel } from './Home'
 
@@ -47,6 +47,7 @@ function AudiobookPlayer({ book, saved }: { book: AlbumDetail; saved: AudiobookP
   const chapterIndexRef = useRef(chapterIndex)
   const chapter = chapters[chapterIndex]
   const activeMarker = navigationIndex(markers, chapter?.id, currentTime * 1000)
+  const chapterProgress = chapterPosition(markers[activeMarker], currentTime * 1000, duration * 1000)
 
   const jumpToMarker = (markerIndex: number) => {
     const marker = markers[markerIndex]
@@ -192,7 +193,7 @@ function AudiobookPlayer({ book, saved }: { book: AlbumDetail; saved: AudiobookP
 
       <section className="audiobook-player" aria-label="Audiobook player">
         <div className="audiobook-now"><p className="eyebrow">Chapter {activeMarker + 1} of {markers.length}</p><h2>{markers[activeMarker]?.bookTitle ? `${markers[activeMarker].bookTitle} · ` : ''}{markers[activeMarker]?.title ?? chapter.title}</h2></div>
-        <label className="seek-control"><span className="sr-only">Chapter position</span><input type="range" min="0" max={Math.max(duration, 1)} step="1" value={Math.min(currentTime, Math.max(duration, 1))} onChange={(event) => seek(Number(event.target.value))} /><div><span>{formatTime(currentTime)}</span><span>{formatTime(duration)}</span></div></label>
+        <label className="seek-control"><span className="sr-only">Chapter position</span><input aria-label="Chapter position" type="range" min="0" max={chapterProgress.durationMs / 1000} step="any" disabled={chapterProgress.durationMs <= 0} value={chapterProgress.positionMs / 1000} onChange={(event) => seek((chapterProgress.startMs + Math.min(chapterProgress.durationMs, Math.max(0, Number(event.target.value) * 1000))) / 1000)} /><div><span>{formatTime(chapterProgress.positionMs / 1000)}</span><span>{formatTime(chapterProgress.durationMs / 1000)}</span></div></label>
         <div className="transport audiobook-transport">
           <button className="icon-button" type="button" onClick={() => jumpToMarker(activeMarker - 1)} disabled={activeMarker === 0} aria-label="Previous chapter"><SkipBack fill="currentColor" /></button>
           <button className="icon-button skip-time" type="button" onClick={() => seek(currentTime - 10)} aria-label="Back 10 seconds"><RotateCcw /><small>10</small></button>
@@ -206,7 +207,7 @@ function AudiobookPlayer({ book, saved }: { book: AlbumDetail; saved: AudiobookP
 
       <section className="artist-section"><h2>Chapters</h2><ol className="chapter-list">{markers.map((item, index) => <li className={index === activeMarker ? 'is-playing' : ''} key={`${item.track.id}-${item.id}`}>
         {item.bookTitle && (index === 0 || markers[index - 1].bookTitle !== item.bookTitle) && <button type="button" onClick={() => jumpToMarker(index)}><strong>{item.bookTitle}</strong></button>}
-        <button type="button" onClick={() => jumpToMarker(index)}><span className="song-number">{index + 1}</span><span className="song-copy"><strong>{item.title}</strong><span>{formatTime((item.endMs - item.startMs) / 1000)}</span></span></button></li>)}</ol></section>
+        <button type="button" aria-current={index === activeMarker ? 'true' : undefined} onClick={() => jumpToMarker(index)}><span className="song-number">{index + 1}</span><span className="song-copy"><strong>{item.title}</strong><span>{formatTime((item.endMs - item.startMs) / 1000)}</span></span></button></li>)}</ol></section>
     </div>
   )
 }

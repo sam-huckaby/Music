@@ -8,7 +8,7 @@ import { formatTime } from '../../src/components/Media'
 import { usePlayer } from '../../src/context/PlayerContext'
 import { useServers } from '../../src/context/ServerContext'
 import { artworkUrl, streamUrl, subsonic } from '../../src/lib/subsonic'
-import { audiobookNavigation, navigationIndex } from '../../src/lib/audiobookNavigation'
+import { audiobookNavigation, chapterPosition, navigationIndex } from '../../src/lib/audiobookNavigation'
 import type { AlbumDetail, AudiobookProgress, ServerProfile } from '../../src/types'
 
 let stopBook: (() => void) | null = null
@@ -289,6 +289,7 @@ export function BookDetail() {
   const item = book.data
   const markers = audiobookNavigation(item)
   const active = playback.book?.id === item.id
+  const chapterProgress = chapterPosition(markers[playback.markerIndex], playback.position * 1000, playback.duration * 1000)
   return <div className="page detail-page audiobook-detail">
     <button className="back-button" type="button" onClick={() => navigate(-1)}><ChevronLeft /> Back</button>
     <header className="album-hero audiobook-hero">
@@ -300,8 +301,8 @@ export function BookDetail() {
     </header>
     {active ? <section className="pwa-book-controls" aria-label="Audiobook player">
       <h2>{markers[playback.markerIndex]?.bookTitle ? `${markers[playback.markerIndex].bookTitle} · ` : ''}{markers[playback.markerIndex]?.title}</h2>
-      <input aria-label="Chapter position" type="range" min="0" max={Math.max(playback.duration, 1)} value={Math.min(playback.position, playback.duration || 1)} onChange={(event) => playback.seek(Number(event.target.value))} />
-      <div className="pwa-times"><span>{formatTime(playback.position)}</span><span>{formatTime(playback.duration)}</span></div>
+      <input aria-label="Chapter position" type="range" min="0" max={chapterProgress.durationMs / 1000} step="any" disabled={chapterProgress.durationMs <= 0} value={chapterProgress.positionMs / 1000} onChange={(event) => playback.seek((chapterProgress.startMs + Math.min(chapterProgress.durationMs, Math.max(0, Number(event.target.value) * 1000))) / 1000)} />
+      <div className="pwa-times"><span>{formatTime(chapterProgress.positionMs / 1000)}</span><span>{formatTime(chapterProgress.durationMs / 1000)}</span></div>
       <div className="pwa-book-transport">
         <button aria-label="Previous chapter" type="button" onClick={() => playback.marker(Math.max(0, playback.markerIndex - 1))}><SkipBack /></button>
         <button aria-label="Back 10 seconds" type="button" onClick={() => playback.seek(playback.position - 10)}><RotateCcw /></button>
@@ -317,7 +318,7 @@ export function BookDetail() {
     <h2>Chapters</h2>
     <ol className="chapter-list">{markers.map((chapter, index) => <li key={`${chapter.track.id}-${chapter.id}`} className={active && playback.markerIndex === index ? 'is-playing' : ''}>
       {chapter.bookTitle && (index === 0 || markers[index - 1].bookTitle !== chapter.bookTitle) && <button type="button" onClick={() => active ? playback.marker(index) : playback.start(item, server, { albumId: item.id, trackId: chapter.track.id, positionMs: chapter.startMs, completed: false })}><strong>{chapter.bookTitle}</strong></button>}
-      <button type="button" onClick={() => active ? playback.marker(index) : playback.start(item, server, { albumId: item.id, trackId: chapter.track.id, positionMs: chapter.startMs, completed: false })}><span className="song-number">{index + 1}</span><span className="song-copy"><strong>{chapter.title}</strong><span>{formatTime((chapter.endMs - chapter.startMs) / 1000)}</span></span></button>
+      <button type="button" aria-current={active && playback.markerIndex === index ? 'true' : undefined} onClick={() => active ? playback.marker(index) : playback.start(item, server, { albumId: item.id, trackId: chapter.track.id, positionMs: chapter.startMs, completed: false })}><span className="song-number">{index + 1}</span><span className="song-copy"><strong>{chapter.title}</strong><span>{formatTime((chapter.endMs - chapter.startMs) / 1000)}</span></span></button>
     </li>)}</ol>
     {!item.song?.length && <p><BookOpen /> No playable chapters found.</p>}
   </div>
