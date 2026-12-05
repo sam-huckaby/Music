@@ -28,6 +28,7 @@ const book: AlbumDetail = {
   ],
 }
 let audio: HTMLAudioElement
+let client: QueryClient
 
 beforeEach(() => {
   vi.stubGlobal('Audio', function () {
@@ -48,7 +49,8 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe.each(['web', 'PWA'])('%s audiobook chapter interface', (platform) => {
   async function mount() {
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/audiobooks/book']}><Routes>
         <Route path="/audiobooks/:bookId" element={platform === 'web' ? <AudiobookPage /> : <BookProvider><BookDetail /></BookProvider>} />
       </Routes></MemoryRouter>
@@ -120,5 +122,14 @@ describe.each(['web', 'PWA'])('%s audiobook chapter interface', (platform) => {
     expect(audio.currentTime).toBe(325)
     expect(slider).toHaveValue('25')
     expect(screen.getByRole('button', { current: true })).toHaveTextContent('Ending')
+  })
+
+  it('invalidates the recently played shelf after a successful progress save', async () => {
+    const slider = await mount()
+    const key = ['audiobooks', 's', 'recent']
+    client.setQueryData(key, [])
+    expect(client.getQueryState(key)?.isInvalidated).toBe(false)
+    fireEvent.change(slider, { target: { value: '90' } })
+    await waitFor(() => expect(client.getQueryState(key)?.isInvalidated).toBe(true))
   })
 })

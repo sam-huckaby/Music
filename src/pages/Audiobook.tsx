@@ -1,5 +1,5 @@
 /* oxlint-disable react/set-state-in-effect, react-hooks/exhaustive-deps */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, LoaderCircle, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -26,6 +26,7 @@ export function AudiobookPage() {
 }
 
 function AudiobookPlayer({ book, saved }: { book: AlbumDetail; saved: AudiobookProgress }) {
+  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { activeServer: server } = useServers()
   const music = usePlayer()
@@ -60,7 +61,9 @@ function AudiobookPlayer({ book, saved }: { book: AlbumDetail; saved: AudiobookP
     const audio = audioRef.current
     const activeChapter = chapters[chapterIndexRef.current]
     if (!server || !activeChapter || !audio) return
-    void subsonic.saveAudiobookProgress(server, book.id, activeChapter.id, audio.currentTime * 1000, completed).catch(() => undefined)
+    void subsonic.saveAudiobookProgress(server, book.id, activeChapter.id, audio.currentTime * 1000, completed)
+      .then(() => queryClient.invalidateQueries({ queryKey: ['audiobooks', server.id, 'recent'] }))
+      .catch(() => undefined)
   }
 
   const selectChapter = (index: number, seek = 0, autoplay = shouldPlayRef.current) => {

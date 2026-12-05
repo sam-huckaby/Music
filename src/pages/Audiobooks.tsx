@@ -21,7 +21,7 @@ function Shelf({ title, to, loading, children }: { title: string; to: string; lo
 
 export function AudiobookHomePage() {
   const { activeServer: server } = useServers()
-  const recent = useQuery({ queryKey: ['audiobooks', server!.id, 'recent'], queryFn: ({ signal }) => subsonic.getAudiobooks(server!, 'recent', 16, 0, undefined, signal) })
+  const recent = useQuery({ queryKey: ['audiobooks', server!.id, 'recent'], queryFn: ({ signal }) => subsonic.getAudiobooks(server!, 'recent', 16, 0, undefined, signal), staleTime: 0, refetchOnMount: 'always' })
   const authors = useQuery({ queryKey: ['audiobook-authors', server!.id], queryFn: ({ signal }) => subsonic.getAudiobookAuthors(server!, signal) })
   const genres = useQuery({ queryKey: ['audiobook-genres', server!.id], queryFn: ({ signal }) => subsonic.getAudiobookGenres(server!, signal) })
   const newest = useQuery({ queryKey: ['audiobooks', server!.id, 'newest'], queryFn: ({ signal }) => subsonic.getAudiobooks(server!, 'newest', 16, 0, undefined, signal) })

@@ -1,7 +1,7 @@
 /* oxlint-disable react/only-export-components, react/set-state-in-effect */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookOpen, ChevronLeft, LoaderCircle, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward } from 'lucide-react'
-import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Artwork } from '../../src/components/Artwork'
 import { formatTime } from '../../src/components/Media'
@@ -38,6 +38,7 @@ const BookContext = createContext<BookState | null>(null)
 const speeds = [0.75, 1, 1.25, 1.5, 2]
 
 export function BookProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient()
   const music = usePlayer()
   const { activeServer } = useServers()
   const [book, setBook] = useState<AlbumDetail | null>(null)
@@ -59,14 +60,16 @@ export function BookProvider({ children }: { children: ReactNode }) {
   const completedRef = useRef(false)
   const changingRef = useRef(false)
 
-  const save = (completed = completedRef.current) => {
+  const save = useCallback((completed = completedRef.current) => {
     const item = bookRef.current
     const chapter = item?.song?.[indexRef.current]
     const server = profileRef.current
     if (item && chapter && server && audioRef.current) {
-      void subsonic.saveAudiobookProgress(server, item.id, chapter.id, audioRef.current.currentTime * 1000, completed).catch(() => undefined)
+      void subsonic.saveAudiobookProgress(server, item.id, chapter.id, audioRef.current.currentTime * 1000, completed)
+        .then(() => queryClient.invalidateQueries({ queryKey: ['audiobooks', server.id, 'recent'] }))
+        .catch(() => undefined)
     }
-  }
+  }, [queryClient])
 
   const stop = () => {
     save()
@@ -149,7 +152,7 @@ export function BookProvider({ children }: { children: ReactNode }) {
       audio.load()
       audioRef.current = null
     }
-  }, [])
+  }, [save])
 
   useEffect(() => {
     stopBook = stop
@@ -218,13 +221,13 @@ export function BookProvider({ children }: { children: ReactNode }) {
     if (audio.paused) void audio.play().catch(() => setError('This chapter could not be played.'))
     else { audio.pause(); save() }
   }
-  const seek = (seconds: number) => {
+  const seek = useCallback((seconds: number) => {
     const audio = audioRef.current
     if (!audio) return
     audio.currentTime = Math.min(Math.max(0, seconds), Number.isFinite(audio.duration) ? audio.duration : seconds)
     setPosition(audio.currentTime)
     save()
-  }
+  }, [save])
   const chapter = (index: number) => { save(); load(index, 0, true) }
   const marker = (index: number) => {
     const entry = bookRef.current && audiobookNavigation(bookRef.current)[index]
@@ -265,7 +268,7 @@ export function BookProvider({ children }: { children: ReactNode }) {
         try { session.setActionHandler(action, null) } catch { /* Not supported on this browser. */ }
       }
     }
-  }, [book])
+  }, [book, seek])
 
   return <BookContext.Provider value={{ book, chapterIndex, markerIndex, playing, loading, position, duration, speed, error, start, toggle, seek, chapter, marker, restart, setSpeed: changeSpeed, stop }}>{children}</BookContext.Provider>
 }
