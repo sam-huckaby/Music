@@ -11,13 +11,26 @@ bun install
 bun run pwa:build
 ```
 
-**Give the contents of `Music/pwa/dist/` to the Navidrome agent.** Serve those files under `/pwa/` on the same trusted HTTPS origin as Navidrome's `/rest/` endpoints. For example, `https://music.example/pwa/` and `https://music.example/rest/ping.view` must be reachable on the same hostname. No extra reverse proxy or CORS is needed when Navidrome itself provides TLS and serves the static files.
+In the Navidrome checkout (`~/development/navidrome`), run `make pwa` to validate
+and mirror this build into `ui/pwa/`, deleting stale bundles. Use
+`make pwa PWA_SOURCE=/absolute/path/to/dist` for another source. Then rebuild
+Navidrome with `make build` in the appropriate server build environment and deploy
+through the existing service procedure. Copying files or pulling Git changes does
+not update the running binary. See Navidrome's `PWA_DEPLOYMENT.md` for the full
+handoff and verification procedure.
+
+Serve the built files under `/pwa/` on the same trusted HTTPS origin as Navidrome's
+`/rest/` endpoints, for example `https://music.example/pwa/` and
+`https://music.example/rest/ping.view`. The home-server arrangement terminates HTTPS
+at nginx and proxies to Navidrome over loopback HTTP. Navidrome's built-in TLS is
+an alternative, not an additional requirement. Same-origin serving needs no extra
+CORS configuration.
 
 The server should:
 
 - Serve `/pwa/` and `/pwa/index.html` as HTML, and serve files in `/pwa/assets/`, `/pwa/icons/`, `/pwa/fonts/`, `/pwa/manifest.webmanifest`, and `/pwa/sw.js` with their actual MIME types.
 - Return `/pwa/index.html` for **browser navigations** to PWA paths such as `/pwa/albums/123` or `/pwa/audiobooks/123`; never replace missing asset, download, or `/rest/` responses with HTML.
-- Keep `/pwa/sw.js` and the HTML revalidatable, and allow long caching for fingerprinted `/pwa/assets/` files. Leave previously deployed hashed assets available long enough for an open player to finish.
+- Keep `/pwa/sw.js` and the HTML revalidatable, and allow long caching for fingerprinted `/pwa/assets/` files. The current `make pwa` mirror removes old hashes; open clients may need to reload after deployment. Retaining old bundles for uninterrupted old-client sessions would require a different rollout policy.
 - Preserve Navidrome's `/rest/stream.view` requests, including authentication query parameters, `Range` requests, `206 Partial Content`, `Content-Range`, and playable audio MIME types. Artwork and audiobook progress endpoints must also remain available.
 - Present a certificate trusted by the phone. The installed PWA needs HTTPS; an HTTPS app cannot access an HTTP-only Navidrome server.
 

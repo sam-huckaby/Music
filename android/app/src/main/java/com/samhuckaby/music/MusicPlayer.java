@@ -42,6 +42,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
   private final Listener listener;
   private final PlaybackRules.Profile profile;
   private final MemoryPrefetch prefetch = new MemoryPrefetch();
+  private final PendingSeek pendingSeek = new PendingSeek();
   private MediaPlayer media;
   private AudioFocusRequest focus;
   private Models.Server server;
@@ -141,15 +142,25 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
   }
 
   void seek(int millis) {
-    if (canReadMedia() && media != null)
-      try {
-        media.seekTo(PlaybackRules.clampSeek(millis, duration()));
-      } catch (IllegalStateException e) {
-        fail(media, generation, "seek", 0, 0, e);
-      }
+    if (activeSong == null || state == State.IDLE || state == State.RELEASED) return;
+    pendingSeek.request(millis, duration());
+    resumePosition = pendingSeek.target();
+    if (canReadMedia() && media != null) applyPendingSeek(media, generation);
+    listener.progress();
+  }
+
+  private void applyPendingSeek(MediaPlayer value, int expected) {
+    int target = pendingSeek.begin(duration());
+    if (target < 0) return;
+    try {
+      value.seekTo(target, MediaPlayer.SEEK_CLOSEST);
+    } catch (IllegalStateException e) {
+      fail(value, expected, "seek", 0, 0, e);
+    }
   }
 
   int position() {
+    if (pendingSeek.target() >= 0) return pendingSeek.target();
     if (!canReadMedia() || media == null) return 0;
     try {
       return media.getCurrentPosition();
@@ -213,6 +224,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     lastPosition = 0;
     lastDuration = 0;
     resumePosition = 0;
+    pendingSeek.clear();
     retryRound = 0;
     if (!localAttempt && !NetworkMonitor.connected(context)) {
       state = State.IDLE;
@@ -228,6 +240,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     if (expected != generation || activeSong == null || attempts == null || state == State.RELEASED)
       return;
     holdPreparationWakeLock(120000);
+    pendingSeek.retry();
     lastPosition = 0;
     lastDuration = 0;
     state = State.PREPARING;
@@ -249,15 +262,23 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
               return;
             }
             state = State.PAUSED;
-            if (resumePosition > 0)
-              try {
-                value.seekTo(PlaybackRules.clampSeek(resumePosition, duration()));
-              } catch (IllegalStateException e) {
-                fail(value, expected, "resume", 0, 0, e);
-                return;
-              }
+            if (pendingSeek.target() < 0 && resumePosition > 0)
+              pendingSeek.request(resumePosition, duration());
+            applyPendingSeek(value, expected);
+            if (!current(value, expected)) return;
             startSafely(expected, value);
             listener.changed();
+          });
+      candidate.setOnSeekCompleteListener(
+          value -> {
+            if (!current(value, expected)) return;
+            pendingSeek.completed();
+            if (pendingSeek.target() >= 0) applyPendingSeek(value, expected);
+            else {
+              lastPosition = position();
+              resumePosition = 0;
+            }
+            listener.progress();
           });
       candidate.setOnCompletionListener(value -> complete(value, expected));
       candidate.setOnErrorListener(
@@ -326,8 +347,12 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     lastDuration = duration;
     lastPosition = position;
     if (position - attemptStartPosition >= 30000) retryRound = 0;
-    if (resumePosition > 0 && position >= Math.max(0, resumePosition - 1000)) resumePosition = 0;
-    if (!submitted && position >= PlaybackRules.scrobbleThresholdMs(duration)) {
+    if (pendingSeek.target() < 0
+        && resumePosition > 0
+        && position >= Math.max(0, resumePosition - 1000)) resumePosition = 0;
+    if (pendingSeek.target() < 0
+        && !submitted
+        && position >= PlaybackRules.scrobbleThresholdMs(duration)) {
       submitted = true;
       if (server != null && activeSong != null) api.scrobble(server, activeSong.id, true);
     }
@@ -384,6 +409,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     lastPosition = 0;
     lastDuration = 0;
     resumePosition = 0;
+    pendingSeek.clear();
     retryRound = 0;
   }
 
@@ -395,6 +421,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     releasePreparationWakeLock();
     state = State.IDLE;
     resumePosition = 0;
+    pendingSeek.clear();
     if (queue.next(repeatEnabled)) load();
     else {
       listener.error("");
@@ -418,7 +445,9 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
         failedAt = Math.max(failedAt, value.getCurrentPosition());
       } catch (Exception ignored) {
       }
-    resumePosition = Math.max(resumePosition, failedAt);
+    // A pending backward seek (including zero) must win over the old playback position.
+    resumePosition =
+        pendingSeek.target() >= 0 ? pendingSeek.target() : Math.max(resumePosition, failedAt);
     logFailure(stage, what, extra, exception);
     if (value != null) releaseCurrent(value);
     else invalidateMedia();
@@ -560,6 +589,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
       value.setOnPreparedListener(null);
       value.setOnErrorListener(null);
       value.setOnCompletionListener(null);
+      value.setOnSeekCompleteListener(null);
       value.release();
     } catch (Exception ignored) {
     }

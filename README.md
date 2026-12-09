@@ -32,9 +32,14 @@ the same installer.
 
 ## Signed Android release for a private F-Droid repository
 
-Run `./android/build-release.sh` to build, sign, and verify a release APK using
-the local release keystore and macOS Keychain. See [Android release instructions](android/RELEASE.md)
-for artifact paths, signing-key backup, versioning, and repository handoff.
+Use `./android/publish-release.sh --version VERSION --dry-run` to preview a release,
+then `./android/publish-release.sh --version VERSION` to build, sign, validate, and
+publish through the shared Huckaby Apps publisher. Choose the actual release
+version; the publisher selects the next published version code.
+
+For a build without publication, use `./android/build-release.sh`. See
+[Android release instructions](android/RELEASE.md) for signing-key backup,
+versioning, exact-APK retries, and the distinction between build and publication.
 
 ## Run locally
 

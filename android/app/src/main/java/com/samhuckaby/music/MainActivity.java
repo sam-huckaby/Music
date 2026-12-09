@@ -3504,13 +3504,22 @@ public final class MainActivity extends android.app.Activity
     nowSeek.setPadding(0, 0, 0, 0);
     nowSeek.setOnSeekBarChangeListener(
         new SeekBar.OnSeekBarChangeListener() {
+          private boolean dragging;
+
           public void onProgressChanged(SeekBar b, int progress, boolean user) {
-            if (user) player.seek(progress);
+            if (user && !dragging) player.seek(progress);
           }
 
-          public void onStartTrackingTouch(SeekBar b) {}
+          public void onStartTrackingTouch(SeekBar b) {
+            dragging = true;
+            b.setTag(Boolean.TRUE);
+          }
 
-          public void onStopTrackingTouch(SeekBar b) {}
+          public void onStopTrackingTouch(SeekBar b) {
+            dragging = false;
+            b.setTag(null);
+            player.seek(b.getProgress());
+          }
         });
     LinearLayout.LayoutParams seekp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 25));
     seekp.topMargin = Ui.dp(this, 17);
@@ -4845,7 +4854,7 @@ public final class MainActivity extends android.app.Activity
         images.load(miniArt, api.artwork(server(), s.coverArt, 100), 100);
       }
     }
-    if (nowSeek != null && screen.equals("now")) {
+    if (nowSeek != null && screen.equals("now") && !Boolean.TRUE.equals(nowSeek.getTag())) {
       boolean loading = player.loading();
       nowLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
       nowPlay.setVisibility(loading ? View.INVISIBLE : View.VISIBLE);

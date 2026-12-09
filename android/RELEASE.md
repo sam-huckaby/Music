@@ -2,7 +2,8 @@
 
 ## One-command publication
 
-After the [one-time Ubuntu publisher setup](publishing/README.md), run from `Music/`:
+Check the [shared publisher setup](publishing/README.md), then run from `Music/`
+using the desired release version (the version below is illustrative):
 
 ```sh
 ./android/publish-release.sh --version 1.1
@@ -17,8 +18,11 @@ It verifies the HTTPS index and signed entry before reporting success. Preview w
 ```
 
 See [publishing/README.md](publishing/README.md) for setup, password authentication, checks, exact-APK
-retry and recovery. The publisher is now shared with other Huckaby Apps applications; install/migrate
-it using `bash ~/development/app-store/publisher/deploy.sh` before using the updated clients.
+retry and recovery. The publisher is shared with other Huckaby Apps applications.
+Verify readiness with `./android/publish-release.sh --check-server`; if setup or
+migration is needed, follow the central instructions as a separate administrative
+operation rather than redeploying the helper for each app release. SSH/sudo
+authentication may need to be completed in the owner's terminal.
 
 ## Build a signed APK on this Mac
 
@@ -36,7 +40,7 @@ upload anything. `JAVA_HOME` and `ANDROID_HOME` can override the tool locations.
 For a build-only version override (no upload):
 
 ```sh
-./android/build-release.sh --version-code 3 --version-name 1.1
+./android/build-release.sh --version-code CODE --version-name VERSION
 ```
 
 Builds now reject a different signing certificate, debuggable APK or incompatible Portal minimum SDK.
@@ -44,11 +48,11 @@ The central `~/development/app-store/publisher/apps.json` records the expected A
 server paths. Version properties do not rewrite tracked Gradle defaults. Existing no-argument builds
 still use the defaults below and should not be republished as different APKs with the same code.
 
-The current output is:
+Output names use the built APK's actual version code:
 
 ```text
-android/app/build/outputs/apk/release/com.samhuckaby.music_2.apk
-android/app/build/outputs/apk/release/com.samhuckaby.music_2.apk.sha256
+android/app/build/outputs/apk/release/com.samhuckaby.music_CODE.apk
+android/app/build/outputs/apk/release/com.samhuckaby.music_CODE.apk.sha256
 ```
 
 Use the **signed, package-named APK**, not `app-release-unsigned.apk`. Build output
@@ -77,32 +81,32 @@ Continue using this signing identity for every release of this package.
 
 ## Versioning and updates
 
-`app/build.gradle` holds the application version. This first release-signed APK
-is `versionName 1.0`, `versionCode 2`. Increase `versionCode` for every new
-published APK; do not publish different binaries under an existing version code.
+`app/build.gradle` provides build defaults (`versionName 1.0`, `versionCode 2`),
+not the latest published version. The publisher passes the selected version
+through Gradle properties. Increase `versionCode` for every new published APK;
+do not publish different binaries under an existing version code.
 The filename is derived automatically from the built manifest's version code.
 
 Earlier APKs on the devices were debug-signed. Android will reject an in-place
 update from that debug identity to this release identity. Device migration is a
 separate step; the release build script never uninstalls apps or clears data.
 
-## Hosting in a private F-Droid repository
+## Retry and verification
 
-Copy the signed APK into the existing F-Droid server's `repo/` directory, supply
-the app metadata as required by that repository, and run its normal index-update
-and publishing procedure (commonly `fdroid update`). Simply hosting the APK does
-not add it to a signed F-Droid index.
+Retry an interrupted publication using the exact signed artifact, without rebuilding:
 
-Keep the APK's signature intact. The APK signing key is **different from** the
-F-Droid repository/index signing key; the server only needs the signed APK, not
-this private keystore or password. Minimum supported Android version is 9/API 28.
-
-The version 2 APK SHA-256 is:
-
-```text
-8ded58be878d9ff393995667165961aa5475ad55d0a2467bad6343476788b40b
+```sh
+./android/publish-release.sh --apk /absolute/path/to/com.samhuckaby.music_CODE.apk
 ```
 
-The build script generates a fresh `.sha256` file alongside every build. Release
-unit tests and APK verification do not replace a release-build runtime smoke
-test; this APK has not been installed on a device.
+Do not manually copy APKs into the published repository or run `fdroid update`
+alongside the publisher; it owns validation, repository locking, indexing, and
+publication verification. The APK key is **different from** the repository/index
+key. The server receives signed APKs, not the APK keystore or its password.
+Minimum supported Android version is 9/API 28.
+
+Keep the `.apk`, generated `.sha256`, and successful `.publish.json` receipt
+together outside disposable build output. The authoritative publication history
+is maintained by the shared publisher, not a fixed checksum in this document.
+Report build checks, publication verification, and actual device smoke tests
+separately; a signed or published APK has not necessarily been runtime-tested.
