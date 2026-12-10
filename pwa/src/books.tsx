@@ -4,6 +4,7 @@ import { BookOpen, ChevronLeft, LoaderCircle, Pause, Play, RotateCcw, RotateCw, 
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Artwork } from '../../src/components/Artwork'
+import { MarqueeTitle, SystemTime } from '../../src/components/PlaybackHeading'
 import { formatTime } from '../../src/components/Media'
 import { usePlayer } from '../../src/context/PlayerContext'
 import { useServers } from '../../src/context/ServerContext'
@@ -294,10 +295,11 @@ export function BookDetail() {
   const active = playback.book?.id === item.id
   const chapterProgress = chapterPosition(markers[playback.markerIndex], playback.position * 1000, playback.duration * 1000)
   return <div className="page detail-page audiobook-detail">
+    <SystemTime className="audiobook-clock" />
     <button className="back-button" type="button" onClick={() => navigate(-1)}><ChevronLeft /> Back</button>
     <header className="album-hero audiobook-hero">
       <Artwork coverArt={item.coverArt ?? item.id} alt={`${item.name} cover`} size={512} />
-      <div><p className="eyebrow">Audiobook</p><h1>{item.name}</h1>
+      <div><p className="eyebrow">Audiobook</p><MarqueeTitle title={item.name} />
         {item.artistId ? <Link className="artist-link" to={`/audiobooks/authors/${item.artistId}`}>{item.artist}</Link> : <p>{item.artist}</p>}
         <p className="album-meta">{markers.length} chapters · {formatTime(item.duration ?? 0)}</p>
       </div>

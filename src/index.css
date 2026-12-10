@@ -213,6 +213,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .artist-orphan p { max-width: 650px; margin: 0; line-height: 1.6; }
 
 .audiobook-detail { max-width: 1100px; }
+.audiobook-hero { margin-bottom: 20px; }
+.audiobook-hero > div { min-width: 0; }
+.audiobook-clock { margin: 0 0 14px; text-align: center; }
 .audiobook-player { margin: 0 0 48px; padding: 28px clamp(18px, 4vw, 44px); border: 1px solid var(--line); border-radius: 10px; background: linear-gradient(145deg, rgba(230, 184, 92, .08), var(--surface) 45%); }
 .audiobook-now { text-align: center; }
 .audiobook-now h2 { margin: 0; font-size: clamp(25px, 4vw, 38px); }
@@ -256,7 +259,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .now-art .artwork { position: relative; z-index: 1; border-radius: 7px; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
 .art-glow { position: absolute; inset: 12%; border-radius: 50%; background: #b67c36; filter: blur(90px); opacity: .25; }
 .now-controls { min-width: 0; }
-.now-clock { display: block; margin-bottom: 6px; color: var(--ink); font-family: 'Newsreader', Georgia, serif; font-size: 25px; font-variant-numeric: tabular-nums; font-weight: 500; line-height: 1; }
+.now-clock, .audiobook-clock { display: block; color: var(--ink); font-family: 'Newsreader', Georgia, serif; font-size: 25px; font-variant-numeric: tabular-nums; font-weight: 500; line-height: 1; }
+.now-clock { margin-bottom: 6px; }
 .now-controls .eyebrow { margin-bottom: 7px; }
 .now-controls h1 { margin: 0 0 10px; font-size: clamp(42px, 5.6vw, 78px); line-height: .95; }
 .now-title { width: 100%; overflow: hidden; white-space: nowrap; }
@@ -401,6 +405,7 @@ img.visualization-media { background: #000; }
 
 @media (min-width: 701px) and (min-height: 900px) {
   .now-clock { position: absolute; z-index: 2; top: clamp(24px, 4vh, 48px); right: 0; left: 0; margin: 0; font-size: 100px; line-height: 1; text-align: center; pointer-events: none; }
+  .audiobook-clock { font-size: 100px; }
 }
 
 @media (max-width: 700px) {

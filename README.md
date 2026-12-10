@@ -32,6 +32,10 @@ the same installer.
 
 ## Signed Android release for a private F-Droid repository
 
+Run `make publish` to publish the next minor Android version, or `make publish MAJOR=1`
+for the next major version. Add `DRY_RUN=1` to preview without building or uploading.
+`./publish --major` provides the equivalent flag-based command. Plain `make` shows help.
+
 Use `./android/publish-release.sh --version VERSION --dry-run` to preview a release,
 then `./android/publish-release.sh --version VERSION` to build, sign, validate, and
 publish through the shared Huckaby Apps publisher. Choose the actual release

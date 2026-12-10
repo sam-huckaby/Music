@@ -66,9 +66,10 @@ struct BookScreen: View {
         }) { (book: Album, progress: BookProgress) in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    PlaybackClock()
                     Cover(id: book.coverArt ?? book.id, profile: profile, size: 512)
                         .frame(maxWidth: 240).frame(maxWidth: .infinity)
-                    Text(book.name).font(.system(.largeTitle, design: .serif))
+                    PlaybackMarquee(title: book.name).font(.system(.largeTitle, design: .serif))
                     if let name = book.artist {
                         Button(name) { if let id = book.artistId { path.append(.author(id)) } }
                     }

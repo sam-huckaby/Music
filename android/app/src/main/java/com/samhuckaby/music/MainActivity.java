@@ -2925,7 +2925,16 @@ public final class MainActivity extends android.app.Activity
     LinearLayout page = page(true);
     scroll.addView(page);
     content.addView(scroll);
-    page.addView(backButton());
+    FrameLayout heading = new FrameLayout(this);
+    int clockSize = nowPlayingClockSize();
+    int clockHeight = clockSize > 0 ? clockSize + 20 : 44;
+    heading.addView(
+        playbackClock(clockSize > 0 ? clockSize : 25),
+        new FrameLayout.LayoutParams(-1, Ui.dp(this, clockHeight), Gravity.TOP));
+    heading.addView(
+        backButton(),
+        new FrameLayout.LayoutParams(Ui.dp(this, 160), Ui.dp(this, 44), Gravity.START | Gravity.TOP));
+    page.addView(heading, new LinearLayout.LayoutParams(-1, Ui.dp(this, clockHeight)));
     ProgressBar loading = progress(page, "Taking this audiobook off the shelf...");
     AtomicReference<Models.Album> book = new AtomicReference<>();
     AtomicReference<Models.AudiobookProgress> progress = new AtomicReference<>();
@@ -2980,13 +2989,17 @@ public final class MainActivity extends android.app.Activity
         art,
         api.artwork(server(), book.coverArt, store.reducedArtwork() ? 320 : 512),
         store.reducedArtwork() ? 320 : 512);
-    hero.addView(art, new LinearLayout.LayoutParams(Ui.dp(this, 170), Ui.dp(this, 170)));
+    hero.addView(art, new LinearLayout.LayoutParams(Ui.dp(this, 130), Ui.dp(this, 130)));
     LinearLayout copy = column();
     copy.setPadding(Ui.dp(this, 25), 0, 0, 0);
     copy.addView(Ui.eyebrow(this, "Audiobook"), new LinearLayout.LayoutParams(-1, Ui.dp(this, 22)));
     TextView title = Ui.heading(this, book.name, 43);
-    title.setMaxLines(2);
-    copy.addView(title, new LinearLayout.LayoutParams(-1, 0, 1));
+    title.setSingleLine(true);
+    title.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+    title.setMarqueeRepeatLimit(-1);
+    title.setHorizontallyScrolling(true);
+    title.setSelected(true);
+    copy.addView(title, new LinearLayout.LayoutParams(-1, Ui.dp(this, 55)));
     TextView author = Ui.weighted(this, book.artist, 14, Ui.GOLD, 600);
     author.setOnClickListener(
         v -> {
@@ -3005,8 +3018,8 @@ public final class MainActivity extends android.app.Activity
             13,
             Ui.MUTED),
         new LinearLayout.LayoutParams(-1, Ui.dp(this, 24)));
-    hero.addView(copy, new LinearLayout.LayoutParams(0, Ui.dp(this, 170), 1));
-    page.addView(hero, new LinearLayout.LayoutParams(-1, Ui.dp(this, 185)));
+    hero.addView(copy, new LinearLayout.LayoutParams(0, Ui.dp(this, 130), 1));
+    page.addView(hero, new LinearLayout.LayoutParams(-1, Ui.dp(this, 145)));
 
     LinearLayout playerCard = column();
     playerCard.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 12));
@@ -3445,13 +3458,8 @@ public final class MainActivity extends android.app.Activity
     LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -1, 1);
     cp.leftMargin = Ui.dp(this, 42);
     page.addView(controls, cp);
-    TextClock clock = new TextClock(this);
-    clock.setFormat12Hour("h:mm");
-    clock.setFormat24Hour("HH:mm");
-    clock.setTextColor(Ui.INK);
-    clock.setTypeface(Ui.serif(this, 500));
-    clock.setIncludeFontPadding(false);
     int clockSize = nowPlayingClockSize();
+    TextClock clock = playbackClock(clockSize > 0 ? clockSize : 25);
     if (clockSize > 0) {
       clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, Ui.px(clockSize));
       clock.setGravity(Gravity.CENTER);
@@ -3570,6 +3578,18 @@ public final class MainActivity extends android.app.Activity
             Ui.dp(this, 38), Ui.dp(this, 64), Gravity.END | Gravity.CENTER_VERTICAL);
     content.addView(queueOpen, qop);
     refreshPlayerViews();
+  }
+
+  private TextClock playbackClock(int size) {
+    TextClock clock = new TextClock(this);
+    clock.setFormat12Hour("h:mm");
+    clock.setFormat24Hour("HH:mm");
+    clock.setTextColor(Ui.INK);
+    clock.setTypeface(Ui.serif(this, 500));
+    clock.setIncludeFontPadding(false);
+    clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, Ui.px(size));
+    clock.setGravity(Gravity.CENTER);
+    return clock;
   }
 
   private int nowPlayingClockSize() {

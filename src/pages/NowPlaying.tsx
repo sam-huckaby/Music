@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { ChevronLeft, ChevronRight, ListMusic, LoaderCircle, Pause, Play, Repeat, Shuffle, SkipBack, SkipForward } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Artwork } from '../components/Artwork'
+import { MarqueeTitle, SystemTime } from '../components/PlaybackHeading'
 import { formatTime } from '../components/Media'
 import { QueuePanel } from '../components/QueuePanel'
 import { Visualization } from '../components/Visualization'
@@ -12,66 +13,6 @@ import { formatReleaseDate } from '../lib/format'
 import { isDownwardSwipe } from '../lib/gesture'
 import { useMediaQuery } from '../lib/media'
 import { subsonic } from '../lib/subsonic'
-
-const systemTimeFormatter = new Intl.DateTimeFormat(undefined, {
-  hour: 'numeric',
-  minute: '2-digit',
-})
-
-function SystemTime() {
-  const [now, setNow] = useState(() => new Date())
-
-  useEffect(() => {
-    let interval = 0
-    const timeout = window.setTimeout(() => {
-      setNow(new Date())
-      interval = window.setInterval(() => setNow(new Date()), 60_000)
-    }, 60_000 - Date.now() % 60_000)
-
-    return () => {
-      window.clearTimeout(timeout)
-      window.clearInterval(interval)
-    }
-  }, [])
-
-  return <time className="now-clock" dateTime={now.toISOString()}>{systemTimeFormatter.format(now)}</time>
-}
-
-function MarqueeTitle({ title }: { title: string }) {
-  const viewportRef = useRef<HTMLHeadingElement>(null)
-  const titleRef = useRef<HTMLSpanElement>(null)
-  const [overflowing, setOverflowing] = useState(false)
-  const [duration, setDuration] = useState(12)
-
-  useEffect(() => {
-    const measure = () => {
-      const viewport = viewportRef.current
-      const text = titleRef.current
-      if (!viewport || !text) return
-      setOverflowing(text.scrollWidth > viewport.clientWidth)
-      setDuration(Math.max(12, text.scrollWidth / 35))
-    }
-
-    measure()
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', measure)
-      return () => window.removeEventListener('resize', measure)
-    }
-    const observer = new ResizeObserver(measure)
-    observer.observe(viewportRef.current!)
-    observer.observe(titleRef.current!)
-    return () => observer.disconnect()
-  }, [title])
-
-  return (
-    <h1 ref={viewportRef} className={overflowing ? 'now-title is-overflowing' : 'now-title'}>
-      <span className="now-title-track" style={{ '--marquee-duration': `${duration}s` } as CSSProperties}>
-        <span ref={titleRef}>{title}</span>
-        {overflowing && <span aria-hidden="true">{title}</span>}
-      </span>
-    </h1>
-  )
-}
 
 export function NowPlayingPage() {
   const navigate = useNavigate()

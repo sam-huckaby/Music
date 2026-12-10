@@ -6,6 +6,62 @@ import UIKit
 import AppKit
 #endif
 
+struct PlaybackClock: View {
+    var body: some View {
+        TimelineView(.periodic(from: Calendar.current.dateInterval(of: .minute, for: .now)!.start, by: 60)) { timeline in
+            Text(timeline.date, format: .dateTime.hour().minute())
+                .font(.system(.title, design: .serif)).monospacedDigit()
+                .frame(maxWidth: .infinity, alignment: .center)
+                .accessibilityIdentifier("audiobook-clock")
+        }
+    }
+}
+
+private struct PlaybackTitleWidth: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+struct PlaybackMarquee: View {
+    let title: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var textWidth: CGFloat = 0
+    @State private var started = Date.now
+
+    var body: some View {
+        // The invisible single line reserves the font's height; the overlay cannot grow its width.
+        Text(" ").lineLimit(1).hidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay {
+                GeometryReader { geometry in
+                    let overflowing = textWidth > geometry.size.width
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !overflowing || reduceMotion)) { timeline in
+                        let duration = max(12, Double(textWidth) / 35)
+                        let elapsed = max(0, timeline.date.timeIntervalSince(started))
+                        let offset = overflowing && !reduceMotion
+                            ? CGFloat(elapsed.truncatingRemainder(dividingBy: duration) / duration) * (textWidth + 24) : 0
+                        HStack(spacing: 24) {
+                            Text(title).fixedSize()
+                                .background {
+                                    GeometryReader { text in
+                                        Color.clear.preference(key: PlaybackTitleWidth.self, value: text.size.width)
+                                    }
+                                }
+                            if overflowing && !reduceMotion { Text(title).fixedSize() }
+                        }
+                        .offset(x: -offset)
+                    }
+                }
+                .clipped()
+            }
+            .onPreferenceChange(PlaybackTitleWidth.self) { textWidth = $0 }
+            .onChange(of: title) { _, _ in started = .now }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityIdentifier("audiobook-title")
+    }
+}
+
 struct NowPlayingScreen: View {
     var onClose: (() -> Void)? = nil
     @Environment(Playback.self) private var player
@@ -30,6 +86,7 @@ struct NowPlayingScreen: View {
                             .accessibilityLabel("Open queue")
                     } else { Color.clear.frame(width: 44, height: 44) }
                 }
+                if player.book != nil { PlaybackClock() }
                 Spacer(minLength: 0)
                 if let song = player.current, let profile = accounts.active {
                     Button { visualOpen = true } label: {
@@ -39,8 +96,12 @@ struct NowPlayingScreen: View {
                     }.buttonStyle(.plain).accessibilityLabel("Open visualization")
                     Spacer(minLength: 0)
                     VStack(spacing: 8) {
-                        Text(song.title).font(.system(.title, design: .serif).weight(.semibold)).lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let book = player.book {
+                            PlaybackMarquee(title: book.name).font(.system(.title, design: .serif).weight(.semibold))
+                        } else {
+                            Text(song.title).font(.system(.title, design: .serif).weight(.semibold)).lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         Text("\(song.artist ?? "Unknown artist") · \(song.album ?? "")")
                             .font(.subheadline).foregroundStyle(Theme.muted).lineLimit(2)
                             .frame(maxWidth: .infinity, alignment: .leading)

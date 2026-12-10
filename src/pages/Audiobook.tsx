@@ -4,6 +4,7 @@ import { ChevronLeft, LoaderCircle, Pause, Play, RotateCcw, RotateCw, SkipBack, 
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Artwork } from '../components/Artwork'
+import { MarqueeTitle, SystemTime } from '../components/PlaybackHeading'
 import { formatTime } from '../components/Media'
 import { usePlayer } from '../context/PlayerContext'
 import { useServers } from '../context/ServerContext'
@@ -189,9 +190,10 @@ function AudiobookPlayer({ book, saved }: { book: AlbumDetail; saved: AudiobookP
   if (!chapter) return <div className="page empty-state"><h1>No chapters found</h1><p>This audiobook does not have any playable chapters.</p></div>
   return (
     <div className="page detail-page audiobook-detail">
+      <SystemTime className="audiobook-clock" />
       <header className="album-hero audiobook-hero">
         <div className="album-art-column"><button className="back-button" type="button" onClick={() => navigate(-1)}><ChevronLeft /> Back</button><Artwork coverArt={book.coverArt ?? book.id} alt={`${book.name} cover`} size={512} /></div>
-        <div><p className="eyebrow">Audiobook</p><h1>{book.name}</h1>{book.artistId ? <Link className="artist-link" to={`/audiobooks/authors/${book.artistId}`}>{book.artist}</Link> : <p>{book.artist ?? 'Unknown author'}</p>}<p className="album-meta">{[book.year, book.genre, `${markers.length} chapters`, formatTime(book.duration ?? 0)].filter(Boolean).join(' · ')}</p></div>
+        <div><p className="eyebrow">Audiobook</p><MarqueeTitle title={book.name} />{book.artistId ? <Link className="artist-link" to={`/audiobooks/authors/${book.artistId}`}>{book.artist}</Link> : <p>{book.artist ?? 'Unknown author'}</p>}<p className="album-meta">{[book.year, book.genre, `${markers.length} chapters`, formatTime(book.duration ?? 0)].filter(Boolean).join(' · ')}</p></div>
       </header>
 
       <section className="audiobook-player" aria-label="Audiobook player">

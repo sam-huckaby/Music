@@ -2,6 +2,31 @@
 
 ## One-command publication
 
+From `Music/`, automatically increment the latest published Android version:
+
+```sh
+make publish                 # Minor: 1.5 → 1.6
+make publish MAJOR=1         # Major: 1.5 → 2.0
+make publish DRY_RUN=1       # Preview only
+make publish MAJOR=1 DRY_RUN=1
+```
+
+The equivalent flag-based commands are `./publish`, `./publish --major`, and
+`./publish --major --dry-run`. Make itself does not accept `--major`.
+Plain `make` shows help without publishing. These commands publish Android only.
+They read the current HTTPS repository index using the shared publisher's configuration
+(`HUCKABY_PUBLISHER_DIR` is respected), then delegate to the existing release wrapper.
+Two-part versions stay two-part; three-part versions reset the patch to zero.
+Missing, invalid, or prerelease versions stop with an error rather than guessing.
+If another release advances the version code during selection, rerun the command.
+After an interrupted upload, use the exact-APK retry below rather than a new build.
+
+Test the automatic version selector without publishing:
+
+```sh
+python3 -m unittest discover -s android/publishing -p 'test_*.py'
+```
+
 Check the [shared publisher setup](publishing/README.md), then run from `Music/`
 using the desired release version (the version below is illustrative):
 

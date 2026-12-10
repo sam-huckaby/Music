@@ -83,6 +83,18 @@ describe.each(['web', 'PWA'])('%s audiobook chapter interface', (platform) => {
     expect(slider).toHaveAttribute('max', '300')
   })
 
+  it('shows the shared clock above a single-line book title', async () => {
+    await mount()
+    const title = screen.getByRole('heading', { level: 1, name: book.name })
+    expect(title).toHaveClass('now-title')
+    expect(title).toHaveAttribute('title', book.name)
+    const clock = document.querySelector('time.audiobook-clock')!
+    expect(clock).toBeInTheDocument()
+    expect(clock).toHaveAttribute('datetime')
+    expect(clock.textContent).toMatch(/\d{1,2}:\d{2}/)
+    expect(clock.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('moves the indicator on natural chapter transitions and keeps it while paused', async () => {
     const slider = await mount()
     audio.currentTime = 305
