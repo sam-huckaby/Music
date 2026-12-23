@@ -44,8 +44,10 @@ final class NetworkMonitor implements AutoCloseable {
     Network network = manager.getActiveNetwork();
     if (network == null) return false;
     NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+    // A VPN can be the only reported transport even when it runs over Wi-Fi.
     return capabilities != null
-        && (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        && (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
             || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
             || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR));
   }

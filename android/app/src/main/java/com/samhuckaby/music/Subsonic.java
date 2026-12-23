@@ -152,8 +152,17 @@ final class Subsonic {
   }
 
   String stream(Models.Server s, Models.Song song, PlaybackRules.Attempt attempt) {
+    return stream(s, song, attempt, 0);
+  }
+
+  String stream(
+      Models.Server s, Models.Song song, PlaybackRules.Attempt attempt, int offsetMs) {
+    // An offset must be transcoded; an original/download stream may ignore timeOffset.
+    if (offsetMs > 0 && attempt == PlaybackRules.Attempt.ORIGINAL_STREAM)
+      attempt = PlaybackRules.Attempt.MP3_192_STREAM;
     Map<String, Object> p = new LinkedHashMap<>();
     p.put("id", song.id);
+    if (offsetMs > 0) p.put("timeOffset", offsetMs / 1000);
     if (attempt == PlaybackRules.Attempt.ORIGINAL_STREAM) p.put("maxBitRate", s.maxBitRate);
     else {
       p.put(

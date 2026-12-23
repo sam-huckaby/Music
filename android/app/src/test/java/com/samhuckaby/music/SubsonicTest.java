@@ -10,6 +10,27 @@ import java.util.Map;
 import static org.junit.Assert.*;
 
 public class SubsonicTest {
+    @Test public void offsetStreamRequestsWholeSecondsAndHonorsBitrateLimit(){
+        Subsonic api=new Subsonic();
+        try {
+            Models.Server server=new Models.Server("1","Home","http://host:4533","listener","secret",96);
+            Map<String,String> q=query(api.stream(server,new Models.Song("song","Track"),PlaybackRules.Attempt.MP3_192_STREAM,2379471));
+            assertEquals("2379",q.get("timeOffset"));
+            assertEquals("mp3",q.get("format"));
+            assertEquals("96",q.get("maxBitRate"));
+            assertFalse(q.containsKey("estimateContentLength"));
+        } finally {api.shutdown();}
+    }
+    @Test public void offsetOriginalStreamForcesTranscodingSoServerDoesNotIgnoreSeek(){
+        Subsonic api=new Subsonic();
+        try {
+            Models.Server server=new Models.Server("1","Home","http://host:4533","listener","secret",null);
+            Map<String,String> q=query(api.stream(server,new Models.Song("song","Track"),PlaybackRules.Attempt.ORIGINAL_STREAM,600000));
+            assertEquals("600",q.get("timeOffset"));
+            assertEquals("mp3",q.get("format"));
+            assertEquals("192",q.get("maxBitRate"));
+        } finally {api.shutdown();}
+    }
     @Test public void buildsTokenAuthUrlAndNormalizesRest(){Models.Server s=new Models.Server("1","Home"," http://host:4533/rest/ ","listener","secret phrase",192);String url=Subsonic.urlWithSalt(s,"stream",Map.of("id","song 1","maxBitRate",192),"01020304");assertTrue(url.startsWith("http://host:4533/rest/stream.view?"));Map<String,String> q=query(url);assertEquals("listener",q.get("u"));assertEquals(Subsonic.md5("secret phrase01020304"),q.get("t"));assertEquals("1.16.1",q.get("v"));assertEquals("music",q.get("c"));assertEquals("song 1",q.get("id"));assertEquals("192",q.get("maxBitRate"));}
     @Test public void saltsProduceExpectedMd5(){assertEquals("5ebe2294ecd0e0f08eab7690d2a6ee69",Subsonic.md5("secret"));}
     @Test public void artworkIdentityIsStableAndContainsNoPassword(){Models.Server first=new Models.Server("server-id","Home","http://host:4533","listener","secret-one",null);Models.Server passwordChanged=new Models.Server("server-id","Home","http://host:4533/","listener","secret-two",null);String key=Subsonic.artworkKey(first,"cover-1",160);assertEquals(key,Subsonic.artworkKey(passwordChanged,"cover-1",160));assertFalse(key.contains("secret"));assertNotEquals(key,Subsonic.artworkKey(first,"cover-1",320));assertNotEquals(key,Subsonic.artworkKey(new Models.Server("server-id","Other","http://other","listener","secret-one",null),"cover-1",160));}

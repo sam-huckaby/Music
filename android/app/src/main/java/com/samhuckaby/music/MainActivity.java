@@ -290,6 +290,8 @@ public final class MainActivity extends android.app.Activity
   }
 
   private void buildShell(String destination) {
+    // Connectivity changes replace the entire drawer while the activity is still running.
+    closeVisualization();
     screen = destination;
     drawer = new DrawerLayout(this);
     drawer.setBackgroundColor(Ui.BG);
@@ -3971,6 +3973,7 @@ public final class MainActivity extends android.app.Activity
     panel.addView(security, spaced(34, 8));
     panelScroll.addView(panel);
     root.addView(panelScroll, new LinearLayout.LayoutParams(0, -1, 1.2f));
+    closeVisualization();
     setContentView(root);
   }
 
@@ -4436,7 +4439,11 @@ public final class MainActivity extends android.app.Activity
   }
 
   private void openVisualization(Models.Song song) {
-    if (visualizationOverlay != null || drawer == null) return;
+    if (drawer == null || !drawer.isAttachedToWindow()) return;
+    if (visualizationOverlay != null) {
+      if (visualizationOverlay.getParent() == drawer && visualizationOverlay.isShown()) return;
+      closeVisualization();
+    }
     visualizationSystemUiVisibility = getWindow().getDecorView().getSystemUiVisibility();
     visualizationOverlay = new FrameLayout(this);
     visualizationOverlay.setBackgroundColor(Color.BLACK);
@@ -4466,13 +4473,15 @@ public final class MainActivity extends android.app.Activity
       video.setSurfaceTextureListener(
           new TextureView.SurfaceTextureListener() {
             public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
-              startVisualizationVideo(texture, song);
+              if (visualizationOverlay != null && video.getParent() == visualizationOverlay)
+                startVisualizationVideo(texture, song);
             }
 
             public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) {}
 
             public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
-              releaseVisualizationVideo();
+              if (visualizationOverlay != null && video.getParent() == visualizationOverlay)
+                releaseVisualizationVideo();
               return true;
             }
 
@@ -4529,10 +4538,12 @@ public final class MainActivity extends android.app.Activity
           Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.steven_and_alex_in_the_night_woods));
       media.setLooping(true);
       media.setVolume(0f, 0f);
-      media.setOnPreparedListener(value -> value.start());
+      media.setOnPreparedListener(value -> {
+        if (value == visualizationPlayer) value.start();
+      });
       media.setOnErrorListener(
           (value, what, extra) -> {
-            renderCoverVisualization(song);
+            if (value == visualizationPlayer) renderCoverVisualization(song);
             return true;
           });
       media.prepareAsync();
@@ -4543,9 +4554,11 @@ public final class MainActivity extends android.app.Activity
 
   private void releaseVisualizationVideo() {
     if (visualizationPlayer != null) {
-      visualizationPlayer.reset();
-      visualizationPlayer.release();
+      MediaPlayer old = visualizationPlayer;
       visualizationPlayer = null;
+      old.setOnPreparedListener(null);
+      old.setOnErrorListener(null);
+      old.release();
     }
     if (visualizationSurface != null) {
       visualizationSurface.release();
@@ -4658,11 +4671,12 @@ public final class MainActivity extends android.app.Activity
 
   private void closeVisualization() {
     if (visualizationOverlay == null) return;
-    releaseVisualizationVideo();
-    drawer.removeView(visualizationOverlay);
+    FrameLayout overlay = visualizationOverlay;
     visualizationOverlay = null;
     visualizationClock = null;
     visualizationCover = null;
+    releaseVisualizationVideo();
+    if (overlay.getParent() instanceof ViewGroup parent) parent.removeView(overlay);
     updateKeepScreenOn();
     getWindow().getDecorView().setSystemUiVisibility(visualizationSystemUiVisibility);
   }
@@ -4874,7 +4888,7 @@ public final class MainActivity extends android.app.Activity
         images.load(miniArt, api.artwork(server(), s.coverArt, 100), 100);
       }
     }
-    if (nowSeek != null && screen.equals("now") && !Boolean.TRUE.equals(nowSeek.getTag())) {
+    if (nowSeek != null && screen.equals("now")) {
       boolean loading = player.loading();
       nowLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
       nowPlay.setVisibility(loading ? View.INVISIBLE : View.VISIBLE);
@@ -4971,8 +4985,10 @@ public final class MainActivity extends android.app.Activity
       }
     }
     if (nowSeek != null && screen.equals("now")) {
-      nowSeek.setMax(Math.max(1, duration));
-      nowSeek.setProgress(Math.min(position, Math.max(1, duration)));
+      if (!Boolean.TRUE.equals(nowSeek.getTag())) {
+        nowSeek.setMax(Math.max(1, duration));
+        nowSeek.setProgress(Math.min(position, Math.max(1, duration)));
+      }
       nowTime.setText(Format.time(position / 1000d));
       nowRemaining.setText("-" + Format.time(Math.max(0, duration - position) / 1000d));
     }

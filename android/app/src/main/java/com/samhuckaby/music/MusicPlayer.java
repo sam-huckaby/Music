@@ -43,6 +43,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
   private final PlaybackRules.Profile profile;
   private final MemoryPrefetch prefetch = new MemoryPrefetch();
   private final PendingSeek pendingSeek = new PendingSeek();
+  private final StreamPosition streamPosition = new StreamPosition();
   private MediaPlayer media;
   private AudioFocusRequest focus;
   private Models.Server server;
@@ -52,6 +53,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
   private java.io.File localFile;
   private State state = State.IDLE;
   private boolean submitted, localAttempt, repeatEnabled;
+  private boolean playWhenPrepared = true;
   private int generation,
       lastPosition,
       lastDuration,
@@ -153,7 +155,19 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     int target = pendingSeek.begin(duration());
     if (target < 0) return;
     try {
-      value.seekTo(target, MediaPlayer.SEEK_CLOSEST);
+      int nativeDuration = value.getDuration();
+      if (streamPosition.requiresServerSeek(
+          target, nativeDuration, !localAttempt && activeSource == null)) {
+        Log.i(TAG, "Seeking stream on server positionMs=" + target + " nativeDuration=" + nativeDuration);
+        handler.removeCallbacksAndMessages(null);
+        invalidateMedia();
+        closePendingSource();
+        resumePosition = streamPosition.startAt(target);
+        pendingSeek.request(resumePosition, duration());
+        beginAttempt(++generation);
+        return;
+      }
+      value.seekTo(streamPosition.relative(target), MediaPlayer.SEEK_CLOSEST);
     } catch (IllegalStateException e) {
       fail(value, expected, "seek", 0, 0, e);
     }
@@ -163,7 +177,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     if (pendingSeek.target() >= 0) return pendingSeek.target();
     if (!canReadMedia() || media == null) return 0;
     try {
-      return media.getCurrentPosition();
+      return streamPosition.absolute(media.getCurrentPosition());
     } catch (IllegalStateException e) {
       return 0;
     }
@@ -174,7 +188,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     if (!canReadMedia() || media == null) return fallbackDuration;
     try {
       int value = media.getDuration();
-      return value > 0 ? value : fallbackDuration;
+      return streamPosition.duration(value, fallbackDuration);
     } catch (IllegalStateException e) {
       return fallbackDuration;
     }
@@ -225,6 +239,8 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     lastDuration = 0;
     resumePosition = 0;
     pendingSeek.clear();
+    streamPosition.reset();
+    playWhenPrepared = true;
     retryRound = 0;
     if (!localAttempt && !NetworkMonitor.connected(context)) {
       state = State.IDLE;
@@ -264,9 +280,16 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
             state = State.PAUSED;
             if (pendingSeek.target() < 0 && resumePosition > 0)
               pendingSeek.request(resumePosition, duration());
-            applyPendingSeek(value, expected);
+            // The server already performed this seek. Seeking the new duration-less
+            // MediaPlayer again would clamp back to the start (or reopen forever).
+            if (streamPosition.startsAt(pendingSeek.target())) {
+              pendingSeek.clear();
+              lastPosition = streamPosition.offset();
+              resumePosition = 0;
+            } else applyPendingSeek(value, expected);
             if (!current(value, expected)) return;
-            startSafely(expected, value);
+            if (playWhenPrepared) startSafely(expected, value);
+            else releasePreparationWakeLock();
             listener.changed();
           });
       candidate.setOnSeekCompleteListener(
@@ -293,7 +316,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
         candidate.setDataSource(activeSource);
       } else
         candidate.setDataSource(
-            context, android.net.Uri.parse(api.stream(server, activeSong, attempts.current())));
+            api.stream(server, activeSong, attempts.current(), streamPosition.offset()));
       candidate.prepareAsync();
     } catch (Exception e) {
       fail(candidate, expected, "source/prepare", 0, 0, e);
@@ -316,6 +339,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
       if (!current(value, expected)) return;
       releasePreparationWakeLock();
       state = State.PLAYING;
+      playWhenPrepared = true;
       attemptStartPosition = Math.max(0, resumePosition);
       refreshPrefetch();
       scheduleTick(expected, value);
@@ -329,6 +353,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     try {
       media.pause();
       state = State.PAUSED;
+      playWhenPrepared = false;
     } catch (IllegalStateException e) {
       fail(media, generation, "pause", 0, 0, e);
     } finally {
@@ -379,6 +404,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     if (change == AudioManager.AUDIOFOCUS_LOSS
         || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
         || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+      playWhenPrepared = false;
       pauseSafely();
       listener.changed();
     }
@@ -410,6 +436,8 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     lastDuration = 0;
     resumePosition = 0;
     pendingSeek.clear();
+    streamPosition.reset();
+    playWhenPrepared = true;
     retryRound = 0;
   }
 
@@ -442,7 +470,7 @@ final class MusicPlayer implements AudioManager.OnAudioFocusChangeListener {
     int failedAt = lastPosition;
     if (value != null)
       try {
-        failedAt = Math.max(failedAt, value.getCurrentPosition());
+        failedAt = Math.max(failedAt, streamPosition.absolute(value.getCurrentPosition()));
       } catch (Exception ignored) {
       }
     // A pending backward seek (including zero) must win over the old playback position.
